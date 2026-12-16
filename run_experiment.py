@@ -3,7 +3,7 @@ Fantasy Football RB Points Prediction
 This script runs a full training + evaluation experiment for the RB Transformer model.
 """
 
-from config import feature_columns, target_column
+from config import MODEL_PATH, feature_columns, target_column
 import os
 import torch
 import pandas as pd
@@ -31,7 +31,7 @@ def run_experiment(
     lambda_cls=1.0,
     d_model=128,
     patience=5,
-    save_path="final_project2/data/best_model.pth",
+    save_path=MODEL_PATH,
     device=None,
 ):
     # Device selection
@@ -87,9 +87,11 @@ def run_experiment(
 
 
 if __name__ == "__main__":
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+
     print("Loading datasets...")
     sequences_df, train_df, val_df, test_df = load_rb_data()
-    model, test_metrics = run_experiment(train_df, val_df, test_df)
+    model, test_metrics = run_experiment(train_df, val_df, test_df, device=device)
 
     print("===== FINAL TEST METRICS =====")
     for section, values in test_metrics.items():
@@ -104,8 +106,8 @@ if __name__ == "__main__":
         else:
             print(f"  {values:.4f}")
 
-    # Backtest - use actual player names from the dataset
-    available_players = sequences_df['player_name'].unique()
+    # Backtest - sample a player who appears in the test season
+    available_players = test_df['player_name'].unique()
     player_name = available_players[0] if len(available_players) > 0 else None
     
     if player_name:
@@ -117,7 +119,7 @@ if __name__ == "__main__":
             player_name=player_name,
             feature_columns=feature_columns,
             target_column=target_column,
-            device="cuda"
+            device=device
         )
 
         # Only visualize if we have results
@@ -137,7 +139,7 @@ if __name__ == "__main__":
         target_column="target_points",
         dataset_cls=RBSequenceDataset,
         test_season=2024,
-        device="cuda"
+        device=device
     )
 
     metrics = league_results["metrics"]

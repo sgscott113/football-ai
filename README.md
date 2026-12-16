@@ -22,67 +22,64 @@ Contents
 - train.py — training & evaluation functions (train_one_epoch, evaluate, run_training).
 
 Requirements
-A requirements.txt file has been added. Install non-PyTorch dependencies with:
+Python 3.14 with the packages in requirements.txt (including PyTorch). From the repository root:
 
+python -m venv .venv
+source .venv/bin/activate
 pip install -r requirements.txt
 
-Important: For PyTorch (torch) install the wheel that matches your CUDA runtime. Example for CUDA 12.8:
-
-pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu128
-See https://pytorch.org/get-started/locally for the exact command for your environment.
+On Linux the default torch wheel includes CUDA support. If it doesn't match your GPU driver, pick another at https://pytorch.org/get-started/locally. Scripts fall back to the CPU when no GPU is available.
 
 Quick start (recommended)
 1. Clone repository and change directory
-   git clone https://github.com/sgscott113/sgsDSCID590_aiOnRamp.git
-   cd sgsDSCID590_aiOnRamp
+   git clone https://github.com/sgscott113/football-ai.git
+   cd football-ai
 
-2. Install dependencies
-   pip install -r final_project2/requirements.txt
-   pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu128
+2. Install dependencies (see Requirements above)
 
 3. Prepare data (downloads NFL weekly data and creates sequence CSVs)
-   python final_project2/data_load.py
-   Output files will be saved to final_project2/data/
+   python data_load.py
+   Output files will be saved to data/
 
 4. Run the full experiment (train, evaluate, plots)
-   python final_project2/run_experiment.py
+   python run_experiment.py
    This script:
    - Initializes RBTransformerModel
-   - Trains with early stopping and saves best model at final_project2/data/best_model.pth
+   - Trains with early stopping and saves best model at data/best_model.pth
    - Evaluates on test season (default 2024)
    - Runs a backtest for a sample player and generates player/league plots
 
 Common single-step usage
 - Baseline evaluation:
-  python final_project2/baseline.py
+  python baseline.py
 
 - Data pipeline only:
-  python final_project2/data_load.py
+  python data_load.py
 
 - Run full experiment (training + evaluation + plots):
-  python final_project2/run_experiment.py
+  python run_experiment.py
 
 Notes on configuration
-- The main feature list and target name are in final_project2/config.py. Edit config.py if you want to change which columns are used.
+- The main feature list and target name are in config.py. Edit config.py if you want to change which columns are used.
 - run_experiment.py accepts parameters (inside the file’s run_experiment function signature). To change hyperparameters (batch size, lr, epochs, save path), edit run_experiment.py or import/run the function from a Python session.
 
 Outputs
 Suggested output directories (and where scripts write by default):
-- final_project2/data/
+- data/
   - rb_sequences_full.csv, rb_train.csv, rb_val.csv, rb_test.csv
   - best_model.pth
   - plots/players/
   - plots/league/
 
 Reproducibility & PyTorch (CUDA) advice
-- The repo pins non-PyTorch packages in final_project2/requirements.txt for reproducibility.
-- Do NOT force a CUDA-specific torch wheel in requirements.txt. Install the correct PyTorch wheel for your CUDA version (CUDA 12.8 in your environment) using the official PyTorch instructions. This prevents installing an incompatible wheel.
+- requirements.txt sets minimum versions, not exact pins.
+- Do NOT force a CUDA-specific torch wheel in requirements.txt; see Requirements above.
 
 Developer / contributor notes
-- train.py provides modular training utilities. If you want to run only training or integrate with other experiment frameworks, import run_training() and evaluate() from final_project2/train.py.
-- If you add heavy outputs (models, figures, logs), add them to .gitignore (e.g., final_project2/data/models/, final_project2/data/plots/).
+- train.py provides modular training utilities. If you want to run only training or integrate with other experiment frameworks, import run_training() and evaluate() from train.py.
+- If you add heavy outputs (models, figures, logs), add them to .gitignore (e.g., data/models/, data/plots/).
 - Consider adding an INSTALL.md or Dockerfile for fully reproducible environments.
 
 Troubleshooting
-- If data_load.py fails to download data, ensure nfl_data_py is installed and your network allows access. Check package docs: https://github.com/ckornacker/nfl_data_py
+- If data_load.py fails to download data, check that your network allows access to github.com. The script stops with an error rather than continuing without real data. Season files come from https://github.com/nflverse/nflverse-data/releases/tag/stats_player and are cached in data/raw/; delete a cached file to download it again.
 - If CUDA/PyTorch issues occur, verify your NVIDIA driver and CUDA compatibility with nvidia-smi and the PyTorch install guide.

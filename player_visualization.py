@@ -9,7 +9,7 @@ import statsmodels.api as sm
 import numpy as np
 import os
 
-PLOT_DIR = "final_project2/data/plots/players"
+from config import PLAYER_PLOT_DIR as PLOT_DIR
 
 def ensure_dir():
     os.makedirs(PLOT_DIR, exist_ok=True)

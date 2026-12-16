@@ -10,6 +10,7 @@ from tqdm.auto import tqdm
 import numpy as np
 from sklearn.metrics import r2_score, accuracy_score, precision_score, recall_score, f1_score
 
+from config import MODEL_PATH
 from dataset import RBSequenceDataset
 from model import RBTransformerModel
 
@@ -161,7 +162,7 @@ def run_training(
     lambda_reg=1.0,
     lambda_cls=1.0,
     patience=5,
-    save_path="final_project2/data/best_model.pth",
+    save_path=MODEL_PATH,
 ):
 
     best_val_loss = float("inf")

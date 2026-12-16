@@ -4,7 +4,16 @@ Legacy: Direct feature columns for RB (deprecated)
 New: Use position_config.py for multi-position support
 """
 
+from pathlib import Path
+
 from position_config import get_position_config
+
+# All generated files live under data/ in the repo, wherever scripts are run from
+DATA_DIR = Path(__file__).resolve().parent / "data"
+RAW_DIR = DATA_DIR / "raw"
+MODEL_PATH = DATA_DIR / "best_model.pth"
+PLAYER_PLOT_DIR = DATA_DIR / "plots" / "players"
+LEAGUE_PLOT_DIR = DATA_DIR / "plots" / "league"
 
 # Legacy RB-specific configuration (kept for backward compatibility)
 target_column = "target_points"

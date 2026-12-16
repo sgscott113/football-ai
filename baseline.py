@@ -9,10 +9,12 @@ from sklearn.linear_model import LinearRegression
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 import math
 
+from config import DATA_DIR
+
 def load_data():
-    train_df = pd.read_csv("final_project2/data/rb_train.csv")
-    val_df   = pd.read_csv("final_project2/data/rb_val.csv")
-    test_df  = pd.read_csv("final_project2/data/rb_test.csv")
+    train_df = pd.read_csv(DATA_DIR / "rb_train.csv")
+    val_df   = pd.read_csv(DATA_DIR / "rb_val.csv")
+    test_df  = pd.read_csv(DATA_DIR / "rb_test.csv")
 
     return train_df, val_df, test_df
 
@@ -30,7 +32,7 @@ def extract_features(df):
 
     # Convert categorical columns to numeric codes
     for col in ["opponent", "team"]:
-        if df[col].dtype == "object":
+        if not pd.api.types.is_numeric_dtype(df[col]):
             df[col] = df[col].astype("category").cat.codes
 
     X = df[seq_cols + context_cols].values.astype(np.float32)

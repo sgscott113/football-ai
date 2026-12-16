@@ -10,7 +10,7 @@ import matplotlib.pyplot as plt
 import seaborn as sns
 from sklearn.metrics import roc_curve, auc, precision_recall_curve
 
-LEAGUE_PLOT_DIR = "final_project2/data/plots/league"
+from config import LEAGUE_PLOT_DIR
 
 
 def ensure_dir():
