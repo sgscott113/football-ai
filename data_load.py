@@ -11,8 +11,18 @@ from config import DATA_DIR, RAW_DIR, TEST_SEASON, TRAIN_SEASONS, VAL_SEASON
 # Configuration
 YEARS = [*TRAIN_SEASONS, VAL_SEASON, TEST_SEASON]
 POSITION = 'RB'
-MIN_GAMES = 8  # Minimum games played to include a player
-SEQUENCE_LENGTH = 8  # Number of previous weeks to use for prediction
+SEQUENCE_LENGTH = 8  # Number of previous games to use for prediction
+
+# nflverse stat -> name used in the week_minus_N_* feature columns
+SEQUENCE_STATS = {
+    'carries': 'carries',
+    'rushing_yards': 'rush_yds',
+    'rushing_tds': 'rush_tds',
+    'targets': 'targets',
+    'receiving_yards': 'rec_yds',
+    'receiving_tds': 'rec_tds',
+    'fantasy_points_ppr': 'points',
+}
 
 # Weekly player stats published by nflverse, one file per season
 STATS_URL = (
@@ -21,7 +31,7 @@ STATS_URL = (
 )
 
 REQUIRED_COLUMNS = [
-    'player_id', 'player_name', 'position', 'season', 'week', 'opponent_team', 'team',
+    'player_id', 'player_name', 'position', 'season', 'season_type', 'week', 'opponent_team', 'team',
     'carries', 'rushing_yards', 'rushing_tds', 'receptions', 'targets',
     'receiving_yards', 'receiving_tds', 'fantasy_points_ppr',
 ]
@@ -79,10 +89,11 @@ def load_raw_data(years=YEARS, refresh=False):
     return weekly_data
 
 def filter_and_clean(weekly_data):
-    """Filter to RBs and tidy the columns used downstream"""
-    print(f"\nFiltering to {POSITION} position...")
+    """Filter to regular-season RB games and tidy the columns used downstream"""
+    print(f"\nFiltering to regular-season {POSITION} games...")
 
-    rb_clean = weekly_data[weekly_data['position'] == POSITION].drop(columns='position')
+    keep = (weekly_data['position'] == POSITION) & (weekly_data['season_type'] == 'REG')
+    rb_clean = weekly_data[keep].drop(columns=['position', 'season_type'])
     rb_clean = rb_clean.rename(columns={'team': 'recent_team'})
 
     # Remove rows with missing critical data; a missing stat means none was recorded
@@ -96,70 +107,39 @@ def filter_and_clean(weekly_data):
     print(f"Cleaned data: {len(rb_clean)} RB-week records")
     return rb_clean
 
-def filter_relevant_players(rb_clean):
-    """Keep only RBs who played enough games to have meaningful data"""
-    # Count games per player per season
-    games_per_player = rb_clean.groupby(['player_id', 'season']).size().reset_index(name='games')
-    
-    # Filter to players with minimum games in at least one season
-    active_players = games_per_player[games_per_player['games'] >= MIN_GAMES]['player_id'].unique()
-    
-    rb_filtered = rb_clean[rb_clean['player_id'].isin(active_players)].copy()
-    
-    print(f"Kept {len(active_players)} players with at least {MIN_GAMES} games")
-    print(f"Final dataset: {len(rb_filtered)} records")
-    
-    return rb_filtered
+def create_sequences(rb_clean):
+    """
+    One row per game, with the player's previous SEQUENCE_LENGTH games as features.
 
-def create_sequences(rb_filtered):
+    History runs across seasons and only looks backwards. When a player has fewer
+    earlier games, the oldest slots are left empty (NaN) and games_available says
+    how many are filled. A player's first game has no history, so it gets no row.
     """
-    Create sequences of past performances for each prediction
-    For each week, use previous SEQUENCE_LENGTH weeks as features
-    """
-    print(f"\nCreating sequences of length {SEQUENCE_LENGTH}...")
-    
-    sequences = []
-    
-    # Group by player and season
-    for (player_id, season), group in rb_filtered.groupby(['player_id', 'season']):
-        # Sort by week
-        group = group.sort_values('week')
-        
-        # For each week (starting from week SEQUENCE_LENGTH + 1)
-        for i in range(SEQUENCE_LENGTH, len(group)):
-            # Get previous SEQUENCE_LENGTH weeks as features
-            history = group.iloc[i-SEQUENCE_LENGTH:i]
-            
-            # Current week is the target
-            target_week = group.iloc[i]
-            
-            # Create feature dictionary
-            sequence_data = {
-                'player_id': player_id,
-                'player_name': target_week['player_name'],
-                'season': season,
-                'target_week': target_week['week'],
-                'opponent': target_week['opponent_team'],
-                'team': target_week['recent_team'],
-                'target_points': target_week['fantasy_points_ppr']
-            }
-            
-            # Add historical features (flattened sequence)
-            for j, (idx, row) in enumerate(history.iterrows()):
-                sequence_data[f'week_minus_{SEQUENCE_LENGTH-j}_carries'] = row['carries']
-                sequence_data[f'week_minus_{SEQUENCE_LENGTH-j}_rush_yds'] = row['rushing_yards']
-                sequence_data[f'week_minus_{SEQUENCE_LENGTH-j}_rush_tds'] = row['rushing_tds']
-                sequence_data[f'week_minus_{SEQUENCE_LENGTH-j}_targets'] = row['targets']
-                sequence_data[f'week_minus_{SEQUENCE_LENGTH-j}_rec_yds'] = row['receiving_yards']
-                sequence_data[f'week_minus_{SEQUENCE_LENGTH-j}_rec_tds'] = row['receiving_tds']
-                sequence_data[f'week_minus_{SEQUENCE_LENGTH-j}_points'] = row['fantasy_points_ppr']
-            
-            sequences.append(sequence_data)
-    
-    sequences_df = pd.DataFrame(sequences)
-    print(f"Created {len(sequences_df)} training samples")
-    
-    return sequences_df
+    print(f"\nCreating sequences of up to {SEQUENCE_LENGTH} games...")
+
+    games = rb_clean.sort_values(['player_id', 'season', 'week']).reset_index(drop=True)
+    by_player = games.groupby('player_id')
+
+    columns = {
+        'player_id': games['player_id'],
+        'player_name': games['player_name'],
+        'season': games['season'],
+        'target_week': games['week'],
+        'opponent': games['opponent_team'],
+        'team': games['recent_team'],
+        'target_points': games['fantasy_points_ppr'],
+        'games_available': by_player.cumcount().clip(upper=SEQUENCE_LENGTH),
+    }
+    for k in range(SEQUENCE_LENGTH, 0, -1):
+        for stat, short_name in SEQUENCE_STATS.items():
+            columns[f'week_minus_{k}_{short_name}'] = by_player[stat].shift(k)
+
+    sequences_df = pd.DataFrame(columns)
+    has_history = sequences_df['games_available'] > 0
+    print(f"Created {has_history.sum()} samples "
+          f"({(~has_history).sum()} first career games in the data have no history)")
+
+    return sequences_df[has_history].reset_index(drop=True)
 
 def add_tiers(df):
     bust_thr = df["target_points"].quantile(0.25)
@@ -220,10 +200,9 @@ def main():
     
     # Step 2: Clean and filter
     rb_clean = filter_and_clean(weekly_data)
-    rb_filtered = filter_relevant_players(rb_clean)
     
     # Step 3: Create sequences
-    sequences_df = create_sequences(rb_filtered)
+    sequences_df = create_sequences(rb_clean)
     
     # Step 4: Add tiers
     sequences_df = add_tiers(sequences_df)

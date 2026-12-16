@@ -1,7 +1,7 @@
 # Fantasy Football RB Points Prediction
 
 Summary
-This directory contains the code for the final project of the DSCI_D590 AI On Ramp course. The project builds a sequence-based model (Transformer) to predict fantasy points (PPR) for running backs using an 8-week history. It includes data ingestion, dataset utilities, model definition, training/evaluation pipelines, backtesting and visualizations.
+This directory contains the code for the final project of the DSCI_D590 AI On Ramp course. The project builds a sequence-based model (Transformer) to predict fantasy points (PPR) for running backs using up to 8 previous games. It includes data ingestion, dataset utilities, model definition, training/evaluation pipelines, backtesting and visualizations.
 
 Contents
 - backtest_module.py — helper functions to backtest predictions for a player/league.
@@ -62,9 +62,15 @@ Common single-step usage
   python run_experiment.py
 
 Evaluation rules
-- Seasons are set in config.py: train 2021-2023, validation 2024, test 2025. Rerun data_load.py after changing them.
+- Seasons are set in config.py: train 2009-2023, validation 2024, test 2025. Rerun data_load.py after changing them.
 - The main metric is MAE in PPR points. The score to beat is the average of the last 8 games.
 - Make every modelling decision on the validation season. Only run `python benchmark.py --final-test` once v1 is finished.
+
+- Every regular-season RB game is scored, from a player's second game onward. History carries over between seasons.
+- "Regulars" in the benchmark are players averaging 8+ carries and targets over their recent games.
+
+Tests
+  python -m pytest
 
 Notes on configuration
 - The main feature list and target name are in config.py. Edit config.py if you want to change which columns are used.

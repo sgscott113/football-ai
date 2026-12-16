@@ -12,3 +12,6 @@ requests>=2.31
 
 # Deep learning
 torch>=2.0
+
+# Tests
+pytest>=8.0

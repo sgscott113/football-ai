@@ -12,10 +12,11 @@ import io
 import tempfile
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from baseline import BASELINES, REFERENCE
-from config import DATA_DIR, TEST_SEASON, TRAIN_SEASONS, VAL_SEASON, target_column
+from config import DATA_DIR, TEST_SEASON, TRAIN_SEASONS, VAL_SEASON, feature_columns, target_column
 from metrics import regression_metrics
 
 
@@ -27,6 +28,12 @@ def load_split(name, seasons):
     if set(df["season"]) != set(seasons):
         raise SystemExit(f"{path} doesn't match the seasons in config.py. Run: python data_load.py")
     return df
+
+
+def is_regular(df, min_touches=8):
+    """Players averaging 8+ carries and targets in recent games, i.e. real lineup options"""
+    cols = [c for c in feature_columns if c.endswith(("_carries", "_targets"))]
+    return (df[cols].sum(axis=1) / df["games_available"] >= min_touches).to_numpy()
 
 
 def transformer_predictions(train_df, val_df, eval_df, seed):
@@ -62,7 +69,17 @@ def main():
         )
 
     actual = eval_df[target_column]
-    table = pd.DataFrame({n: regression_metrics(actual, p) for n, p in predictions.items()}).T
+    regular = is_regular(eval_df)
+    full_history = (eval_df["games_available"] == 8).to_numpy()
+    rows = {}
+    for name, predicted in predictions.items():
+        error = np.abs(predicted - actual.to_numpy())
+        rows[name] = {
+            **regression_metrics(actual, predicted),
+            "mae_regulars": error[regular].mean(),
+            "mae_under_8_games": error[~full_history].mean(),
+        }
+    table = pd.DataFrame(rows).T
     if args.seeds:
         seeds = table[table.index.str.startswith("Transformer")]
         table = table.drop(seeds.index)
@@ -70,7 +87,8 @@ def main():
     table["mae_vs_ref"] = table["mae"] - table.loc[REFERENCE, "mae"]
 
     kind = "FINAL TEST" if args.final_test else "validation"
-    print(f"\nTrained on {TRAIN_SEASONS}, scored on {season} ({kind}), {len(eval_df)} rows")
+    print(f"\nTrained on {min(TRAIN_SEASONS)}-{max(TRAIN_SEASONS)} ({len(train_df)} rows), scored on {season} ({kind}), {len(eval_df)} rows: "
+          f"{regular.sum()} regulars, {(~full_history).sum()} with under 8 past games")
     print(f"Reference: {REFERENCE}. Negative mae_vs_ref beats it.\n")
     print(table.sort_values("mae").round(3).to_string())
     if args.seeds:

@@ -6,10 +6,11 @@ import pandas as pd
 
 class RBSequenceDataset(Dataset):
     """
-    Dataset for RB fantasy prediction using 8-game sequences.
+    Dataset for RB fantasy prediction using sequences of up to 8 games.
     Expects a DataFrame with flattened columns like:
         week_minus_8_carries, week_minus_8_rush_yds, ...
         week_minus_1_points
+    Games a player doesn't have yet are NaN; they are zeroed and masked out.
     plus:
         target_points (regression target)
         tier (classification target)
@@ -50,32 +51,27 @@ class RBSequenceDataset(Dataset):
                 cat_dtype = pd.CategoricalDtype(categories=sorted(self.df[col].unique()))
                 self.df[col] = self.df[col].astype(cat_dtype).cat.codes.astype(np.float32)
 
+        # Build every tensor once up front: rows are [N, T, F]
+        seq = np.stack(
+            [self.df[cols].to_numpy(dtype=np.float32) for cols in self.week_columns], axis=1
+        )
+        mask = ~np.isnan(seq).any(axis=2)  # True = real game
+        if not mask.any(axis=1).all():
+            raise ValueError("Every row needs at least one previous game")
+
+        points = self.df["target_points"].to_numpy(dtype=np.float32)
+        self.tensors = {
+            "seq_feats": torch.from_numpy(np.where(mask[..., None], seq, 0.0).astype(np.float32)),
+            "seq_mask": torch.from_numpy(mask),
+            "context_feats": torch.from_numpy(
+                self.df[self.context_cols].to_numpy(dtype=np.float32, copy=True)
+            ),
+            "y_reg": torch.from_numpy(points.copy()),
+            "y_cls": torch.from_numpy((points >= 10).astype(np.float32)),
+        }
+
     def __len__(self):
         return len(self.df)
 
     def __getitem__(self, idx):
-        row = self.df.iloc[idx]
-
-        # Build sequence tensor [T=8, F]
-        seq = []
-        for cols in self.week_columns:
-            seq.append(row[cols].values.astype(np.float32))
-        seq = np.stack(seq, axis=0)  # shape [8, F]
-
-        # Mask (all True because your ingestion pipeline never pads)
-        mask = np.ones(self.sequence_length, dtype=bool)
-
-        # Context features - already numeric
-        context = row[self.context_cols].values.astype(np.float32)
-
-        # Targets
-        y_reg = np.float32(row["target_points"])
-        y_cls = np.float32(1.0 if row["target_points"] >= 10 else 0.0)
-
-        return {
-            "seq_feats": torch.tensor(seq),          # [8, F]
-            "seq_mask": torch.tensor(mask),          # [8]
-            "context_feats": torch.tensor(context),  # [C]
-            "y_reg": torch.tensor(y_reg),
-            "y_cls": torch.tensor(y_cls),
-        }
+        return {name: values[idx] for name, values in self.tensors.items()}

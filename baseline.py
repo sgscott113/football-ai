@@ -27,10 +27,20 @@ def recent_average(games):
     return fit
 
 
+def with_gaps_filled(df):
+    """Features with games a player doesn't have yet set to their average so far"""
+    features = df[feature_columns].copy()
+    for stat in {c.split("_", 3)[3] for c in feature_columns}:
+        cols = [c for c in feature_columns if c.split("_", 3)[3] == stat]
+        average = features[cols].mean(axis=1)
+        features[cols] = features[cols].apply(lambda col: col.fillna(average))
+    return features
+
+
 def fitted(make_estimator):
     def fit(train_df):
-        estimator = make_estimator().fit(train_df[feature_columns], train_df[target_column])
-        return lambda df: estimator.predict(df[feature_columns])
+        estimator = make_estimator().fit(with_gaps_filled(train_df), train_df[target_column])
+        return lambda df: estimator.predict(with_gaps_filled(df))
     return fit
 
 

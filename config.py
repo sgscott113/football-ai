@@ -17,7 +17,8 @@ LEAGUE_PLOT_DIR = DATA_DIR / "plots" / "league"
 
 # Season splits. Make every modelling decision on VAL_SEASON; score TEST_SEASON
 # only once v1 is finished, so it stays an honest estimate.
-TRAIN_SEASONS = [2021, 2022, 2023]
+# 2009 is the earliest start: nflverse has no targets for 2003-2008.
+TRAIN_SEASONS = list(range(2009, 2024))
 VAL_SEASON = 2024
 TEST_SEASON = 2025
 
