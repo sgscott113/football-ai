@@ -1,0 +1,159 @@
+"""
+Pregame context for each player-game: matchup, betting lines and availability.
+
+Everything here is known before kickoff. Injury reports and betting lines in past
+seasons are the final ones, so predictions made early in a week see less than this.
+"""
+
+import pandas as pd
+
+from download import download_file, download_season_file
+
+# Older files use the franchise's code at the time; stats files use the current one
+TEAM_RENAMES = {"OAK": "LV", "SD": "LAC", "STL": "LA"}
+
+RULED_OUT = ["Out", "Doubtful"]
+RESERVE_STATUSES = ["RES", "RSN", "RSR", "PUP", "NWT", "SUS", "EXE"]
+
+# An absence only shifts work if it's recent; after that teammates' own history shows it
+RECENT_WEEKS = 4
+DEFENSE_GAMES = 8
+
+
+def load_context_sources(years):
+    """Schedule, injuries, rosters and snap counts for the given seasons"""
+    def seasons(release, prefix):
+        return pd.concat(
+            [pd.read_csv(download_season_file(release, prefix, y), low_memory=False) for y in years],
+            ignore_index=True,
+        )
+
+    schedule = pd.read_csv(download_file("schedules", "games.csv", refresh=True), low_memory=False)
+    schedule = schedule[(schedule["game_type"] == "REG") & schedule["season"].isin(years)].copy()
+    injuries = seasons("injuries", "injuries")
+    rosters = seasons("weekly_rosters", "roster_weekly")
+    snaps = seasons("snap_counts", "snap_counts")
+
+    for df, columns in [(schedule, ["home_team", "away_team"]), (injuries, ["team"]), (rosters, ["team"]), (snaps, ["team"])]:
+        df[columns] = df[columns].replace(TEAM_RENAMES)
+
+    # Snap counts use Pro Football Reference ids
+    players = pd.read_csv(download_file("players", "players.csv", refresh=True), low_memory=False)
+    ids = players.dropna(subset=["pfr_id", "gsis_id"]).drop_duplicates("pfr_id")
+    snaps["player_id"] = snaps["pfr_player_id"].map(ids.set_index("pfr_id")["gsis_id"])
+
+    return {
+        "schedule": schedule,
+        "injuries": injuries[injuries["game_type"] == "REG"],
+        "rosters": rosters[rosters["game_type"] == "REG"],
+        "snaps": snaps[snaps["game_type"] == "REG"],
+    }
+
+
+def add_snap_share(games, snaps):
+    """Share of the offense's snaps each player was on the field for (0 to 1)"""
+    snaps = snaps.dropna(subset=["player_id"])[["player_id", "season", "week", "offense_pct"]]
+    snaps = snaps.drop_duplicates(["player_id", "season", "week"])
+    games = games.merge(snaps, on=["player_id", "season", "week"], how="left", validate="one_to_one")
+    games["offense_pct"] = games["offense_pct"].fillna(0)
+    return games
+
+
+def team_games(schedule):
+    """One row per team per game, with the betting lines from that team's side"""
+    keep = ["season", "week", "team", "opponent", "is_home", "implied_total", "spread"]
+    # nflverse's spread_line is positive when the home team is favored
+    home = schedule.rename(columns={"home_team": "team", "away_team": "opponent"}).assign(
+        is_home=1.0, spread=schedule["spread_line"]
+    )
+    away = schedule.rename(columns={"away_team": "team", "home_team": "opponent"}).assign(
+        is_home=0.0, spread=-schedule["spread_line"]
+    )
+    both = pd.concat([home, away], ignore_index=True)
+    both["implied_total"] = (both["total_line"] + both["spread"]) / 2
+    return both[keep]
+
+
+def points_allowed(games, schedule_teams):
+    """RB PPR points each defense gave up per game over its previous DEFENSE_GAMES games"""
+    allowed = games.groupby(["season", "week", "opponent_team"])["fantasy_points_ppr"].sum()
+    defense = schedule_teams[["season", "week", "team"]].merge(
+        allowed.rename("allowed").rename_axis(["season", "week", "team"]).reset_index(),
+        on=["season", "week", "team"], how="left",
+    ).sort_values(["team", "season", "week"])
+    defense["opp_points_allowed"] = defense.groupby("team")["allowed"].transform(
+        lambda s: s.shift(1).rolling(DEFENSE_GAMES, min_periods=1).mean()
+    )
+    return defense.rename(columns={"team": "opponent"})[
+        ["season", "week", "opponent", "opp_points_allowed"]
+    ]
+
+
+def absent_touches(games, injuries, rosters):
+    """Average touches of each RB who is ruled out or on reserve, if he played recently"""
+    hurt = injuries[injuries["report_status"].isin(RULED_OUT)]
+    reserve = rosters[rosters["status"].isin(RESERVE_STATUSES)]
+    absent = pd.concat([hurt, reserve])[["gsis_id", "season", "week"]]
+    absent = absent.dropna().drop_duplicates().rename(columns={"gsis_id": "player_id"})
+
+    form = games.sort_values(["player_id", "season", "week"])
+    form = form.assign(touches=form["carries"] + form["targets"])
+    form["touches"] = form.groupby("player_id")["touches"].transform(
+        lambda s: s.rolling(8, min_periods=1).mean()
+    )
+    form = form.rename(columns={"week": "last_week", "recent_team": "team"})
+    merged = absent.merge(
+        form[["player_id", "season", "last_week", "team", "touches"]], on=["player_id", "season"]
+    )
+    gap = merged["week"] - merged["last_week"]
+    merged = merged[(gap >= 1) & (gap <= RECENT_WEEKS)]
+    merged = merged.sort_values("last_week").drop_duplicates(["player_id", "season", "week"], keep="last")
+    return merged[["player_id", "season", "week", "team", "touches"]]
+
+
+def add_context(rows, games, sources):
+    """Add every CONTEXT_FEATURES column to rows made by create_sequences"""
+    rows = rows.rename(columns={"target_week": "week"})
+    size = len(rows)
+    teams = team_games(sources["schedule"])
+
+    # Matchup and betting lines
+    rows = rows.merge(teams.drop(columns="opponent"), on=["season", "week", "team"], how="left")
+    rows = rows.merge(points_allowed(games, teams), on=["season", "week", "opponent"], how="left")
+    # Lines aren't posted far ahead, and a defense has no history in the first week of data
+    rows = rows.fillna({
+        "implied_total": teams["implied_total"].mean(),
+        "spread": 0.0,
+        "opp_points_allowed": rows["opp_points_allowed"].mean(),
+    })
+
+    # Work left behind by absent teammates
+    absent = absent_touches(games, sources["injuries"], sources["rosters"])
+    team_total = absent.groupby(["season", "week", "team"])["touches"].sum().rename("total")
+    own = absent.rename(columns={"touches": "own"})[["player_id", "season", "week", "team", "own"]]
+    rows = rows.merge(team_total.reset_index(), on=["season", "week", "team"], how="left")
+    rows = rows.merge(own, on=["player_id", "season", "week", "team"], how="left")
+    rows["teammate_touches_out"] = rows["total"].fillna(0) - rows["own"].fillna(0)
+
+    # How current the player's history is
+    last = games[["player_id", "season", "week", "recent_team"]].sort_values(["player_id", "season", "week"])
+    timeline = pd.concat([
+        last.assign(is_row=0),
+        rows[["player_id", "season", "week"]].assign(recent_team=rows["team"], is_row=1),
+    ]).drop_duplicates(["player_id", "season", "week"], keep="last")
+    timeline = timeline.sort_values(["player_id", "season", "week"])
+    previous = timeline.groupby("player_id")[["season", "week", "recent_team"]].shift(1)
+    same_season = previous["season"] == timeline["season"]
+    timeline["weeks_missed"] = (timeline["week"] - previous["week"] - 1).where(same_season, 0).clip(0, 8)
+    timeline["changed_team"] = (previous["recent_team"] != timeline["recent_team"]).astype(float)
+    timeline["games_this_season"] = timeline.groupby(["player_id", "season"]).cumcount().clip(upper=8)
+    rows = rows.merge(
+        timeline[["player_id", "season", "week", "weeks_missed", "changed_team", "games_this_season"]],
+        on=["player_id", "season", "week"], how="left",
+    )
+
+    if len(rows) != size:
+        raise ValueError("Adding context changed the number of rows")
+    return rows.drop(columns=["total", "own"]).rename(
+        columns={"week": "target_week"}
+    )

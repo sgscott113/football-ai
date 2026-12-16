@@ -3,17 +3,15 @@ Fantasy Football RB Points Prediction - Part 1: Data Acquisition
 This script downloads and preprocesses NFL running back data for fantasy point prediction.
 """
 
-from datetime import datetime
-
 import pandas as pd
-import requests
 
-from config import DATA_DIR, RAW_DIR, TEST_SEASON, TRAIN_SEASONS, VAL_SEASON
+from config import DATA_DIR, SEQUENCE_LENGTH, TEST_SEASON, TRAIN_SEASONS, VAL_SEASON
+from download import download_season_file
+from features import add_context, add_snap_share, load_context_sources
 
 # Configuration
 YEARS = [*TRAIN_SEASONS, VAL_SEASON, TEST_SEASON]
 POSITION = 'RB'
-SEQUENCE_LENGTH = 8  # Number of previous games to use for prediction
 
 # nflverse stat -> name used in the week_minus_N_* feature columns
 SEQUENCE_STATS = {
@@ -24,10 +22,8 @@ SEQUENCE_STATS = {
     'receiving_yards': 'rec_yds',
     'receiving_tds': 'rec_tds',
     'fantasy_points_ppr': 'points',
+    'offense_pct': 'snap_pct',
 }
-
-# nflverse publishes each dataset as files attached to a GitHub release
-NFLVERSE_URL = "https://github.com/nflverse/nflverse-data/releases/download"
 
 REQUIRED_COLUMNS = [
     'player_id', 'player_name', 'position', 'season', 'season_type', 'week', 'opponent_team', 'team',
@@ -39,35 +35,6 @@ STAT_COLUMNS = [
     'carries', 'rushing_yards', 'rushing_tds', 'receptions', 'targets',
     'receiving_yards', 'receiving_tds', 'fantasy_points_ppr',
 ]
-
-def download_file(release, filename, refresh=False):
-    """Return the path to an nflverse file, downloading it if it isn't cached"""
-    path = RAW_DIR / filename
-    if path.exists() and not refresh:
-        return path
-
-    url = f"{NFLVERSE_URL}/{release}/{filename}"
-    try:
-        response = requests.get(url, timeout=60)
-        response.raise_for_status()
-    except requests.RequestException as e:
-        raise RuntimeError(f"Could not download {url}: {e}") from e
-
-    RAW_DIR.mkdir(parents=True, exist_ok=True)
-    # Write then rename, so an interrupted write never leaves a partial cached file
-    tmp = path.with_suffix(".tmp")
-    tmp.write_bytes(response.content)
-    tmp.replace(path)
-    print(f"  Downloaded {filename} ({len(response.content) / 1e6:.1f} MB)")
-    return path
-
-def download_season_file(release, prefix, year):
-    """Like download_file, but re-downloads a copy saved before that season was over"""
-    filename = f"{prefix}_{year}.csv"
-    path = RAW_DIR / filename
-    season_over = datetime(year + 1, 3, 1).timestamp()
-    stale = path.exists() and path.stat().st_mtime < season_over
-    return download_file(release, filename, refresh=stale)
 
 def load_raw_data(years=YEARS):
     """
@@ -147,21 +114,6 @@ def create_sequences(rb_clean):
 
     return sequences_df[has_history].reset_index(drop=True)
 
-def add_tiers(df):
-    bust_thr = df["target_points"].quantile(0.25)
-    boom_thr = df["target_points"].quantile(0.75)
-
-    def tier(x):
-        if x < bust_thr:
-            return 0
-        elif x > boom_thr:
-            return 2
-        else:
-            return 1
-
-    df["tier"] = df["target_points"].apply(tier)
-    return df
-
 def create_train_val_test_split(sequences_df):
     """
     Split data by season to prevent data leakage
@@ -203,16 +155,17 @@ def main():
     
     # Step 1: Load data
     weekly_data = load_raw_data()
-    
+    sources = load_context_sources(YEARS)
+
     # Step 2: Clean and filter
-    rb_clean = filter_and_clean(weekly_data)
-    
+    games = add_snap_share(filter_and_clean(weekly_data), sources["snaps"])
+
     # Step 3: Create sequences
-    sequences_df = create_sequences(rb_clean)
-    
-    # Step 4: Add tiers
-    sequences_df = add_tiers(sequences_df)
-    
+    sequences_df = create_sequences(games)
+
+    # Step 4: Add matchup, betting and availability context
+    sequences_df = add_context(sequences_df, games, sources)
+
     # Step 5: Get statistics
     get_basic_stats(sequences_df)
     

@@ -6,7 +6,7 @@ import pytest
 import torch
 
 from baseline import BASELINES
-from config import feature_columns
+from config import CONTEXT_FEATURES, SEQUENCE_FEATURES, feature_columns
 from data_load import SEQUENCE_STATS, create_sequences, filter_and_clean
 from dataset import RBSequenceDataset
 from model import RBTransformerModel
@@ -32,7 +32,8 @@ def sequences():
         make_games("A", 2022, range(1, 5), 11),   # later season first: order must not matter
         make_games("A", 2021, range(1, 11), 1),
     ])
-    return create_sequences(filter_and_clean(raw))
+    rows = create_sequences(filter_and_clean(raw))
+    return rows.assign(**{name: 1.0 for name in CONTEXT_FEATURES})
 
 
 def row(df, player, season, week):
@@ -78,11 +79,11 @@ def test_padding_does_not_affect_the_transformer(sequences):
     assert batch["seq_mask"].sum(dim=1).tolist() == sequences.games_available.tolist()
 
     torch.manual_seed(0)
-    model = RBTransformerModel(seq_feature_dim=7, context_dim=2).eval()
+    model = RBTransformerModel(len(SEQUENCE_FEATURES), len(CONTEXT_FEATURES)).eval()
     with torch.no_grad():
-        before, _ = model(batch["seq_feats"], batch["seq_mask"], batch["context_feats"])
+        before = model(batch["seq_feats"], batch["seq_mask"], batch["context_feats"])
         batch["seq_feats"][~batch["seq_mask"]] = 999.0
-        after, _ = model(batch["seq_feats"], batch["seq_mask"], batch["context_feats"])
+        after = model(batch["seq_feats"], batch["seq_mask"], batch["context_feats"])
     assert torch.isfinite(before).all()
     assert torch.allclose(before, after, atol=1e-5)
 

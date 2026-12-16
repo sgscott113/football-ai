@@ -1,6 +1,5 @@
 import torch
 import torch.nn as nn
-import torch.nn.functional as F
 
 
 class PositionalEncoding(nn.Module):
@@ -30,22 +29,27 @@ class PositionalEncoding(nn.Module):
 
 class RBTransformerModel(nn.Module):
     """
-    Multi-task model:
-      - Regression: fantasy points
-      - Binary classification: startable (>=10 pts)
+    Predicts fantasy points from a player's previous games and the upcoming matchup.
+
+    Input scaling is stored with the weights, so a saved model always applies the
+    scaling it was trained with. Call fit_scaling on the training data first.
     """
 
     def __init__(
         self,
         seq_feature_dim: int,
         context_dim: int,
-        d_model: int = 128,
+        d_model: int = 32,
         n_heads: int = 4,
-        num_layers: int = 2,
-        dim_feedforward: int = 256,
-        dropout: float = 0.1,
+        num_layers: int = 1,
+        dim_feedforward: int = 64,
+        dropout: float = 0.2,
     ):
         super().__init__()
+
+        for name, size in [("seq", seq_feature_dim), ("context", context_dim), ("target", 1)]:
+            self.register_buffer(f"{name}_mean", torch.zeros(size))
+            self.register_buffer(f"{name}_std", torch.ones(size))
 
         self.d_model = d_model
 
@@ -81,15 +85,21 @@ class RBTransformerModel(nn.Module):
             nn.Linear(d_model, 1),
         )
 
-        # 3-class classification head
-        self.cls_head = nn.Sequential(
-            nn.Linear(d_model, d_model),
-            nn.ReLU(),
-            nn.Dropout(dropout),
-            nn.Linear(d_model, 3),
-)
+    def fit_scaling(self, dataset):
+        """Set input and target scaling from the training data"""
+        data = dataset.tensors
+        for name, values in [
+            ("seq", data["seq_feats"][data["seq_mask"]]),
+            ("context", data["context_feats"]),
+            ("target", data["y_reg"].unsqueeze(-1)),
+        ]:
+            getattr(self, f"{name}_mean").copy_(values.mean(dim=0))
+            getattr(self, f"{name}_std").copy_(values.std(dim=0).clamp(min=1e-6))
 
     def forward(self, seq_feats, seq_mask, context_feats):
+        seq_feats = (seq_feats - self.seq_mean) / self.seq_std
+        context_feats = (context_feats - self.context_mean) / self.context_std
+
         # Project sequence features
         x = self.input_proj(seq_feats)
         x = self.pos_encoding(x)
@@ -116,8 +126,5 @@ class RBTransformerModel(nn.Module):
         combined = torch.cat([seq_repr, ctx_repr], dim=-1)
         combined = torch.relu(self.combined_proj(combined))
 
-        # Heads
-        reg_out = self.reg_head(combined).squeeze(-1)
-        cls_prob = self.cls_head(combined)
-        
-        return reg_out, cls_prob
+        scaled = self.reg_head(combined).squeeze(-1)
+        return scaled * self.target_std + self.target_mean

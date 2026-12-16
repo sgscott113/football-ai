@@ -3,6 +3,7 @@ Predict PPR points for every active RB in an upcoming week.
 
     python predict.py                       # next week with games still to play
     python predict.py --season 2026 --week 15
+    python predict.py --model ridge         # simpler model, trains instantly
 
 The model is refitted on every game before the chosen week, so past weeks can be
 replayed without using later results. Predictions assume the player plays.
@@ -13,11 +14,17 @@ from datetime import date
 
 import pandas as pd
 
-from baseline import BASELINES, PRODUCTION_MODEL, REFERENCE
+from baseline import BASELINES, REFERENCE
 from config import PREDICTIONS_DIR, TRAIN_SEASONS
 from data_load import (
-    POSITION, create_sequences, download_file, download_season_file, filter_and_clean, load_raw_data,
+    POSITION, create_sequences, filter_and_clean, load_raw_data,
 )
+from features import RULED_OUT, add_context, add_snap_share, load_context_sources
+from train import fit_transformer
+
+# The default should be whichever model wins in benchmark.py
+MODELS = {"transformer": fit_transformer, "ridge": BASELINES["Ridge regression"]}
+DEFAULT_MODEL = "transformer"
 
 # Inactives are only named on game day, so they count as available beforehand
 AVAILABLE_STATUSES = ["ACT", "INA"]
@@ -42,29 +49,41 @@ def matchups(schedule, season, week):
     return pd.concat([home, away])[["team", "opponent", "venue", "gameday"]]
 
 
-def check_stats_are_current(games, schedule, season, week):
+def check_stats_are_current(games, snaps, schedule, season, week):
     """Stop if a finished earlier game has no stats yet; warn if one is unplayed"""
     earlier = schedule[(schedule["season"] == season) & (schedule["week"] < week)]
     played = earlier[earlier["home_score"].notna()]
     expected = set(zip(played["week"], played["home_team"])) | set(zip(played["week"], played["away_team"]))
-    this_season = games[games["season"] == season]
-    missing = expected - set(zip(this_season["week"], this_season["team"]))
-    if missing:
-        raise SystemExit(f"nflverse stats aren't complete yet, missing (week, team): {sorted(missing)}")
+    for name, df in [("stats", games), ("snap counts", snaps)]:
+        this_season = df[df["season"] == season]
+        missing = expected - set(zip(this_season["week"], this_season["team"]))
+        if missing:
+            raise SystemExit(
+                f"nflverse {name} aren't complete yet, missing (week, team): {sorted(missing)}"
+            )
     if len(played) < len(earlier):
         print(f"  Warning: {len(earlier) - len(played)} games before week {week} haven't been played, "
               "so recent form will be out of date.")
 
 
-def available_players(rosters, week):
-    """Active RBs from the latest roster published for that week or earlier"""
-    latest = rosters.loc[rosters["week"] <= week, "week"].max()
+def rosters_as_of(rosters, season, week):
+    """This season's rosters up to the week, reusing the latest one if it isn't out yet"""
+    rosters = rosters[(rosters["season"] < season) | (rosters["week"] <= week)]
+    current = rosters[rosters["season"] == season]
+    latest = current["week"].max()
     if pd.isna(latest):
-        raise SystemExit(f"No rosters published for week {week} or earlier.")
+        raise SystemExit(f"No rosters published for {season} week {week} or earlier.")
     if latest < week:
         print(f"  Warning: using week {latest} rosters, week {week} isn't published yet.")
+        rosters = pd.concat([rosters, current[current["week"] == latest].assign(week=week)])
+    return rosters
+
+
+def available_players(rosters, season, week):
+    """RBs on an active roster that week"""
     current = rosters[
-        (rosters["week"] == latest)
+        (rosters["season"] == season)
+        & (rosters["week"] == week)
         & (rosters["position"] == POSITION)
         & rosters["status"].isin(AVAILABLE_STATUSES)
     ].dropna(subset=["gsis_id"])
@@ -72,13 +91,15 @@ def available_players(rosters, week):
     return players[["player_id", "player_name", "team"]].drop_duplicates("player_id")
 
 
-def upcoming_sequences(past_games, players, week_matchups, season, week):
+def upcoming_sequences(past_games, players, sources, season, week):
     """Training rows, and one row per upcoming player built by the same code"""
-    upcoming = players.merge(week_matchups, on="team").assign(season=season, week=week)
+    upcoming = players.merge(matchups(sources["schedule"], season, week), on="team")
+    upcoming = upcoming.assign(season=season, week=week)
     placeholders = upcoming.rename(columns={"team": "recent_team", "opponent": "opponent_team"})
     placeholders = placeholders[[c for c in past_games.columns if c in placeholders.columns]]
 
     rows = create_sequences(pd.concat([past_games, placeholders], ignore_index=True))
+    rows = add_context(rows, past_games, sources)
     is_upcoming = (rows["season"] == season) & (rows["target_week"] == week)
     features = rows[is_upcoming].merge(
         upcoming[["player_id", "venue", "gameday"]], on="player_id", validate="one_to_one"
@@ -86,71 +107,79 @@ def upcoming_sequences(past_games, players, week_matchups, season, week):
     return rows[~is_upcoming], features
 
 
-def predict_week(raw, schedule, rosters, injuries, season, week):
+def predict_week(raw, sources, season, week, model=DEFAULT_MODEL):
     """Ranked predictions for one week, using only games played before it"""
-    before = (raw["season"] < season) | ((raw["season"] == season) & (raw["week"] < week))
-    raw = raw[before]
-    check_stats_are_current(raw, schedule, season, week)
-    past_games = filter_and_clean(raw)
+    def before(df):
+        return df[(df["season"] < season) | ((df["season"] == season) & (df["week"] < week))]
+
+    raw, snaps = before(raw), before(sources["snaps"])
+    check_stats_are_current(raw, snaps, sources["schedule"], season, week)
+    past_games = add_snap_share(filter_and_clean(raw), snaps)
+    sources = {**sources, "rosters": rosters_as_of(sources["rosters"], season, week)}
 
     train_rows, features = upcoming_sequences(
-        past_games, available_players(rosters, week), matchups(schedule, season, week), season, week
+        past_games, available_players(sources["rosters"], season, week), sources, season, week
     )
+    injuries = sources["injuries"]
+    injuries = injuries[injuries["season"] == season]
     report = injuries[injuries["week"] == week].drop_duplicates("gsis_id", keep="last")
     last = past_games.sort_values(["season", "week"]).drop_duplicates("player_id", keep="last")
     last_played = last["season"].astype(str) + " wk " + last["week"].astype(str)
 
     result = features[["player_id", "player_name", "team", "opponent", "venue", "gameday"]].copy()
-    result["predicted_points"] = BASELINES[PRODUCTION_MODEL](train_rows)(features).round(1)
+    result["predicted_points"] = MODELS[model](train_rows)(features).round(1)
+    result["teammate_touches_out"] = features["teammate_touches_out"].round(1)
     result["avg_last_8"] = BASELINES[REFERENCE](train_rows)(features).round(1)
     result["past_games_used"] = features["games_available"]
     result["last_played"] = result["player_id"].map(dict(zip(last["player_id"], last_played)))
     statuses = report.dropna(subset=["report_status"]).set_index("gsis_id")["report_status"].to_dict()
     result["injury_status"] = [statuses.get(player, "") for player in result["player_id"]]
 
-    # Players ruled out stay in the file, but below everyone who might play
-    result["_out"] = result["injury_status"] == "Out"
+    # Ruled-out players stay in the file, but below everyone who might play. That includes
+    # Doubtful: none of the 204 RBs listed that way in 2013-2024 played.
+    result["_out"] = result["injury_status"].isin(RULED_OUT)
     result = result.sort_values(["_out", "predicted_points"], ascending=[True, False])
     result.insert(0, "rank", range(1, len(result) + 1))
     result["rank"] = result["rank"].where(~result["_out"]).astype("Int64")
     return result.drop(columns="_out").reset_index(drop=True)
 
 
-def load_schedule():
-    schedule = pd.read_csv(download_file("schedules", "games.csv", refresh=True), low_memory=False)
-    return schedule[schedule["game_type"] == "REG"]
-
-
 def main():
     parser = argparse.ArgumentParser(description="Predict RB PPR points for an upcoming week")
     parser.add_argument("--season", type=int)
     parser.add_argument("--week", type=int)
+    parser.add_argument("--model", choices=MODELS, default=DEFAULT_MODEL)
     parser.add_argument("--top", type=int, default=30, help="players to print (the CSV has all)")
     args = parser.parse_args()
     if (args.season is None) != (args.week is None):
         parser.error("--season and --week must be used together")
 
-    schedule = load_schedule()
+    today = date.today()
     season, week = args.season, args.week
+    # A season's last regular games are in January of the next year
+    latest_season = season or (today.year if today.month >= 3 else today.year - 1)
+    years = range(min(TRAIN_SEASONS), latest_season + 1)
+    sources = load_context_sources(years)
+    schedule = sources["schedule"]
     if season is None:
-        season, week = next_week(schedule, date.today().isoformat())
+        season, week = next_week(schedule, today.isoformat())
     print(f"Predicting {season} week {week}")
 
-    raw = load_raw_data(range(min(TRAIN_SEASONS), season + 1))
-    rosters = pd.read_csv(
-        download_season_file("weekly_rosters", "roster_weekly", season), low_memory=False
-    )
-    injuries = pd.read_csv(download_season_file("injuries", "injuries", season), low_memory=False)
-
-    result = predict_week(raw, schedule, rosters, injuries, season, week)
+    raw = load_raw_data(years)
+    result = predict_week(raw, sources, season, week, model=args.model)
 
     PREDICTIONS_DIR.mkdir(parents=True, exist_ok=True)
     path = PREDICTIONS_DIR / f"rb_{season}_week_{week:02d}.csv"
     result.to_csv(path, index=False)
 
-    print(f"\n{PRODUCTION_MODEL}, {len(result)} players. Assumes each player plays.\n")
+    print(f"\nModel: {args.model}, {len(result)} players. Assumes each player plays.\n")
     print(result.head(args.top).drop(columns="player_id").to_string(index=False))
-    designated = injuries[(injuries["week"] == week) & injuries["report_status"].notna()]
+    injuries = sources["injuries"]
+    this_week = (injuries["season"] == season) & (injuries["week"] == week)
+    designated = injuries[this_week & injuries["report_status"].notna()]
+    lines = schedule[(schedule["season"] == season) & (schedule["week"] == week)]
+    if lines["total_line"].isna().any():
+        print("\nWarning: some betting lines aren't posted yet, so league averages were used.")
     print(f"\nInjury designations so far: {designated['team'].nunique()} of "
           f"{len(matchups(schedule, season, week))} teams. A blank status doesn't mean healthy "
           "until a team's final report is out.")

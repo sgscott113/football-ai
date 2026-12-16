@@ -10,10 +10,10 @@ from sklearn.linear_model import LinearRegression, RidgeCV
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
-from config import feature_columns, target_column
+from config import SEQUENCE_FEATURES, feature_columns, sequence_columns, target_column
 
 # Oldest to newest
-POINTS_COLUMNS = [c for c in feature_columns if c.endswith("_points")]
+POINTS_COLUMNS = [c for c in sequence_columns if c.endswith("_points")]
 
 
 def train_mean(train_df):
@@ -30,8 +30,8 @@ def recent_average(games):
 def with_gaps_filled(df):
     """Features with games a player doesn't have yet set to their average so far"""
     features = df[feature_columns].copy()
-    for stat in {c.split("_", 3)[3] for c in feature_columns}:
-        cols = [c for c in feature_columns if c.split("_", 3)[3] == stat]
+    for stat in SEQUENCE_FEATURES:
+        cols = [c for c in sequence_columns if c.split("_", 3)[3] == stat]
         average = features[cols].mean(axis=1)
         features[cols] = features[cols].apply(lambda col: col.fillna(average))
     return features
@@ -58,6 +58,3 @@ BASELINES = {
         lambda: make_pipeline(StandardScaler(), RidgeCV(alphas=np.logspace(0, 4, 17)))
     ),
 }
-
-# Used by predict.py. Change it only when another model wins in benchmark.py.
-PRODUCTION_MODEL = "Ridge regression"

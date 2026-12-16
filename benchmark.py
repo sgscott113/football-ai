@@ -7,10 +7,6 @@ Score every model on the same rows with the same metrics.
 """
 
 import argparse
-import contextlib
-import io
-import tempfile
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -18,6 +14,7 @@ import pandas as pd
 from baseline import BASELINES, REFERENCE
 from config import DATA_DIR, TEST_SEASON, TRAIN_SEASONS, VAL_SEASON, feature_columns, target_column
 from metrics import regression_metrics
+from train import predict_points, train_transformer
 
 
 def load_split(name, seasons):
@@ -36,19 +33,6 @@ def is_regular(df, min_touches=8):
     return (df[cols].sum(axis=1) / df["games_available"] >= min_touches).to_numpy()
 
 
-def transformer_predictions(train_df, val_df, eval_df, seed):
-    from run_experiment import run_experiment
-    from train import predict_points
-
-    # A temporary checkpoint, so benchmarking never replaces data/best_model.pth
-    with tempfile.TemporaryDirectory() as tmp, \
-            contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-        model, _ = run_experiment(
-            train_df, val_df, eval_df, seed=seed, save_path=Path(tmp) / "model.pth"
-        )
-        return predict_points(model, eval_df)
-
-
 def main():
     parser = argparse.ArgumentParser(description="Score every model on the same rows")
     parser.add_argument("--seeds", type=int, default=5, help="Transformer training runs (0 to skip)")
@@ -62,11 +46,13 @@ def main():
     season = TEST_SEASON if args.final_test else VAL_SEASON
 
     predictions = {name: fit(train_df)(eval_df) for name, fit in BASELINES.items()}
+    runs = []
     for seed in range(args.seeds):
         print(f"Training Transformer (seed {seed})...")
-        predictions[f"Transformer (seed {seed})"] = transformer_predictions(
-            train_df, val_df, eval_df, seed
-        )
+        model = train_transformer(train_df, seed=seed, save_path=None, verbose=False)
+        runs.append(predict_points(model, eval_df))
+    if runs:
+        predictions[f"Transformer (average of {args.seeds})"] = np.mean(runs, axis=0)
 
     actual = eval_df[target_column]
     regular = is_regular(eval_df)
@@ -80,10 +66,6 @@ def main():
             "mae_under_8_games": error[~full_history].mean(),
         }
     table = pd.DataFrame(rows).T
-    if args.seeds:
-        seeds = table[table.index.str.startswith("Transformer")]
-        table = table.drop(seeds.index)
-        table.loc[f"Transformer (mean of {args.seeds})"] = seeds.mean()
     table["mae_vs_ref"] = table["mae"] - table.loc[REFERENCE, "mae"]
 
     kind = "FINAL TEST" if args.final_test else "validation"
@@ -91,15 +73,12 @@ def main():
           f"{regular.sum()} regulars, {(~full_history).sum()} with under 8 past games")
     print(f"Reference: {REFERENCE}. Negative mae_vs_ref beats it.\n")
     print(table.sort_values("mae").round(3).to_string())
-    if args.seeds:
-        print(f"\nTransformer MAE by seed: {', '.join(f'{m:.3f}' for m in seeds['mae'])}")
+    if runs:
+        singles = [regression_metrics(actual, run)["mae"] for run in runs]
+        print(f"\nSingle Transformer runs, MAE: {', '.join(f'{m:.3f}' for m in singles)}")
 
     if args.by_week:
         errors = pd.DataFrame({n: abs(p - actual) for n, p in predictions.items()})
-        if args.seeds:
-            cols = list(seeds.index)
-            errors["Transformer"] = errors[cols].mean(axis=1)
-            errors = errors.drop(columns=cols)
         by_week = errors.groupby(eval_df["target_week"]).mean()
         by_week.insert(0, "rows", eval_df.groupby("target_week").size())
         print("\nMAE by week\n")
