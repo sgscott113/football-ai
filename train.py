@@ -8,9 +8,10 @@ import torch.nn as nn
 from torch.utils.data import DataLoader
 from tqdm.auto import tqdm
 import numpy as np
-from sklearn.metrics import r2_score, accuracy_score, precision_score, recall_score, f1_score
+from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score
 
 from config import MODEL_PATH
+from metrics import regression_metrics
 from dataset import RBSequenceDataset
 from model import RBTransformerModel
 
@@ -120,9 +121,7 @@ def evaluate(model, dataloader, device):
     all_pred_cls = torch.cat(all_pred_cls).numpy()
 
     # Regression metrics
-    mae = np.mean(np.abs(all_pred_reg - all_y_reg))
-    rmse = np.sqrt(np.mean((all_pred_reg - all_y_reg) ** 2))
-    r2 = r2_score(all_y_reg, all_pred_reg)
+    regression = regression_metrics(all_y_reg, all_pred_reg)
 
     # Classification metrics
     accuracy = accuracy_score(all_y_cls, all_pred_cls)
@@ -131,11 +130,7 @@ def evaluate(model, dataloader, device):
     f1 = f1_score(all_y_cls, all_pred_cls, zero_division=0)
 
     return {
-        "regression": {
-            "mae": mae,
-            "rmse": rmse,
-            "r2": r2,
-        },
+        "regression": regression,
         "classification": {
             "accuracy": accuracy,
             "precision": precision,
@@ -147,6 +142,22 @@ def evaluate(model, dataloader, device):
             "cls_loss": total_cls_loss / total_samples,
         }
     }
+
+
+def predict_points(model, df, batch_size=256):
+    """Predicted points for each row of df, in order"""
+    device = next(model.parameters()).device
+    model.eval()
+    preds = []
+    with torch.no_grad():
+        for batch in DataLoader(RBSequenceDataset(df), batch_size=batch_size):
+            pred_reg, _ = model(
+                batch["seq_feats"].to(device),
+                batch["seq_mask"].to(device),
+                batch["context_feats"].to(device),
+            )
+            preds.append(pred_reg.cpu())
+    return torch.cat(preds).numpy()
 
 
 # ---------------------------------------------------------

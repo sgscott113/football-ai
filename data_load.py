@@ -6,10 +6,10 @@ This script downloads and preprocesses NFL running back data for fantasy point p
 import pandas as pd
 import requests
 
-from config import DATA_DIR, RAW_DIR
+from config import DATA_DIR, RAW_DIR, TEST_SEASON, TRAIN_SEASONS, VAL_SEASON
 
 # Configuration
-YEARS = [2021, 2022, 2023, 2024]
+YEARS = [*TRAIN_SEASONS, VAL_SEASON, TEST_SEASON]
 POSITION = 'RB'
 MIN_GAMES = 8  # Minimum games played to include a player
 SEQUENCE_LENGTH = 8  # Number of previous weeks to use for prediction
@@ -179,15 +179,13 @@ def add_tiers(df):
 def create_train_val_test_split(sequences_df):
     """
     Split data by season to prevent data leakage
-    Train: 2021-2022
-    Validation: 2023
-    Test: 2024
+    Seasons for each split are set in config.py
     """
     print("\nCreating train/val/test splits...")
     
-    train = sequences_df[sequences_df['season'].isin([2021, 2022])].copy()
-    val = sequences_df[sequences_df['season'] == 2023].copy()
-    test = sequences_df[sequences_df['season'] == 2024].copy()
+    train = sequences_df[sequences_df['season'].isin(TRAIN_SEASONS)].copy()
+    val = sequences_df[sequences_df['season'] == VAL_SEASON].copy()
+    test = sequences_df[sequences_df['season'] == TEST_SEASON].copy()
     
     print(f"Train: {len(train)} samples ({train['season'].unique()})")
     print(f"Val: {len(val)} samples ({val['season'].unique()})")

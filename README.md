@@ -5,7 +5,9 @@ This directory contains the code for the final project of the DSCI_D590 AI On Ra
 
 Contents
 - backtest_module.py — helper functions to backtest predictions for a player/league.
-- baseline.py — simple linear regression baseline that trains/evaluates on the flattened 8-week features.
+- baseline.py — simple models (recent averages, linear, ridge) that the Transformer has to beat.
+- benchmark.py — scores every model on the same rows with the same metrics.
+- metrics.py — point-prediction metrics shared by all scripts.
 - config.py — feature / target names and other lightweight configuration.
 - data_load.py — downloads NFL weekly data, cleans it, builds 8‑week sequences and saves CSV splits:
   - rb_sequences_full.csv
@@ -46,18 +48,23 @@ Quick start (recommended)
    This script:
    - Initializes RBTransformerModel
    - Trains with early stopping and saves best model at data/best_model.pth
-   - Evaluates on test season (default 2024)
+   - Evaluates on the validation season
    - Runs a backtest for a sample player and generates player/league plots
 
 Common single-step usage
-- Baseline evaluation:
-  python baseline.py
+- Compare all models on the validation season (--by-week adds a weekly breakdown):
+  python benchmark.py
 
 - Data pipeline only:
   python data_load.py
 
 - Run full experiment (training + evaluation + plots):
   python run_experiment.py
+
+Evaluation rules
+- Seasons are set in config.py: train 2021-2023, validation 2024, test 2025. Rerun data_load.py after changing them.
+- The main metric is MAE in PPR points. The score to beat is the average of the last 8 games.
+- Make every modelling decision on the validation season. Only run `python benchmark.py --final-test` once v1 is finished.
 
 Notes on configuration
 - The main feature list and target name are in config.py. Edit config.py if you want to change which columns are used.

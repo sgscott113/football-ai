@@ -1,71 +1,50 @@
 """
-Fantasy Football RB Points Prediction
-This script implements a baseline linear regression model for predicting fantasy football running back points.
+Simple models the Transformer has to beat.
+
+Each entry in BASELINES takes the training rows and returns a function that
+predicts points for any rows with the same columns. Run benchmark.py to score them.
 """
 
-import pandas as pd
 import numpy as np
-from sklearn.linear_model import LinearRegression
-from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
-import math
+from sklearn.linear_model import LinearRegression, RidgeCV
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 
-from config import DATA_DIR
+from config import feature_columns, target_column
 
-def load_data():
-    train_df = pd.read_csv(DATA_DIR / "rb_train.csv")
-    val_df   = pd.read_csv(DATA_DIR / "rb_val.csv")
-    test_df  = pd.read_csv(DATA_DIR / "rb_test.csv")
+# Oldest to newest
+POINTS_COLUMNS = [c for c in feature_columns if c.endswith("_points")]
 
-    return train_df, val_df, test_df
 
-def extract_features(df):
-    ''' Extract features, flatten the 8-week sequence + include context features. '''
+def train_mean(train_df):
+    mean = train_df[target_column].mean()
+    return lambda df: np.full(len(df), mean)
 
-    # All columns that start with week_minus_
-    seq_cols = [c for c in df.columns if c.startswith("week_minus_")]
 
-    # Context columns
-    context_cols = [
-        "opponent",
-        "team"
-    ]
+def recent_average(games):
+    def fit(train_df):
+        return lambda df: df[POINTS_COLUMNS[-games:]].mean(axis=1).to_numpy()
+    return fit
 
-    # Convert categorical columns to numeric codes
-    for col in ["opponent", "team"]:
-        if not pd.api.types.is_numeric_dtype(df[col]):
-            df[col] = df[col].astype("category").cat.codes
 
-    X = df[seq_cols + context_cols].values.astype(np.float32)
-    y = df["target_points"].values.astype(np.float32)
-    return X, y
+def fitted(make_estimator):
+    def fit(train_df):
+        estimator = make_estimator().fit(train_df[feature_columns], train_df[target_column])
+        return lambda df: estimator.predict(df[feature_columns])
+    return fit
 
-def evaluate_split(name, X, y):
-    preds = baseline.predict(X)
 
-    mae  = mean_absolute_error(y, preds)
-    rmse = math.sqrt(mean_squared_error(y, preds))
-    r2   = r2_score(y, preds)
+# The score to beat
+REFERENCE = "Average of last 8"
 
-    print(f"\n===== {name} METRICS =====")
-    print(f"MAE:  {mae:.4f}")
-    print(f"RMSE: {rmse:.4f}")
-    print(f"R²:   {r2:.4f}")
-
-    return mae, rmse, r2
-
-if __name__ == "__main__":
-    print("Run baseline test...")
-
-    train_df, val_df, test_df = load_data()
-
-    X_train, y_train = extract_features(train_df)
-    
-    baseline = LinearRegression()
-    baseline.fit(X_train, y_train)
-
-    X_val,   y_val   = extract_features(val_df)
-    X_test,  y_test  = extract_features(test_df)
-
-    evaluate_split("TRAIN", X_train, y_train)
-    evaluate_split("VAL",   X_val,   y_val)
-    evaluate_split("TEST",  X_test,  y_test)
+BASELINES = {
+    "Training mean": train_mean,
+    "Last game": recent_average(1),
+    "Average of last 3": recent_average(3),
+    REFERENCE: recent_average(8),
+    "Linear regression": fitted(LinearRegression),
+    # Regularisation strength is chosen by cross-validation inside the training rows
+    "Ridge regression": fitted(
+        lambda: make_pipeline(StandardScaler(), RidgeCV(alphas=np.logspace(0, 4, 17)))
+    ),
+}

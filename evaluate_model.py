@@ -10,14 +10,14 @@ import matplotlib.pyplot as plt
 import seaborn as sns
 
 from sklearn.metrics import (
-    mean_absolute_error,
-    mean_squared_error,
-    r2_score,
     accuracy_score,
     precision_score,
     recall_score,
     f1_score
 )
+
+from config import VAL_SEASON
+from metrics import regression_metrics
 
 
 def backtest_player(
@@ -93,7 +93,7 @@ def evaluate_model(
     feature_columns,
     target_column,
     dataset_cls,
-    test_season=2024,
+    test_season=VAL_SEASON,
     device="cpu"
 ):
     model.eval()
@@ -128,9 +128,8 @@ def evaluate_model(
     y_true = league_df["actual"].values
     y_pred = league_df["predicted_points"].values
 
-    mae = mean_absolute_error(y_true, y_pred)
-    rmse = np.sqrt(mean_squared_error(y_true, y_pred))
-    r2 = r2_score(y_true, y_pred)
+    regression = regression_metrics(y_true, y_pred)
+    mae, rmse, r2 = regression["mae"], regression["rmse"], regression["r2"]
 
     league_df["abs_error"] = np.abs(league_df["actual"] - league_df["predicted_points"])
     mae_by_season = league_df.groupby("season")["abs_error"].mean()
@@ -155,7 +154,7 @@ def evaluate_model(
     week_mae = league_df.groupby("week")["abs_error"].mean()
 
     print("\n# Model Evaluation Summary")
-    print(f"- **Test season:** {test_season}")
+    print(f"- **Season:** {test_season}")
     print(f"- **Samples:** {len(league_df)}")
     print(f"- **Players:** {len(rb_names)}\n")
 

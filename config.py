@@ -15,6 +15,12 @@ MODEL_PATH = DATA_DIR / "best_model.pth"
 PLAYER_PLOT_DIR = DATA_DIR / "plots" / "players"
 LEAGUE_PLOT_DIR = DATA_DIR / "plots" / "league"
 
+# Season splits. Make every modelling decision on VAL_SEASON; score TEST_SEASON
+# only once v1 is finished, so it stays an honest estimate.
+TRAIN_SEASONS = [2021, 2022, 2023]
+VAL_SEASON = 2024
+TEST_SEASON = 2025
+
 # Legacy RB-specific configuration (kept for backward compatibility)
 target_column = "target_points"
 

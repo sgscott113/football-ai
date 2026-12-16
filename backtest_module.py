@@ -1,10 +1,11 @@
 import torch
 import pandas as pd
+from config import VAL_SEASON
 from dataset import RBSequenceDataset
 
 def backtest_player(
     model, df, player_name, feature_columns, target_column,
-    season=2024, device="cpu"
+    season=VAL_SEASON, device="cpu"
 ):
     model.eval()
     model.to(device)
