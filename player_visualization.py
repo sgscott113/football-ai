@@ -9,7 +9,7 @@ import statsmodels.api as sm
 import numpy as np
 import os
 
-PLOT_DIR = "final_project2/data/plots/players"
+from config import PLAYER_PLOT_DIR as PLOT_DIR
 
 def ensure_dir():
     os.makedirs(PLOT_DIR, exist_ok=True)
@@ -95,29 +95,7 @@ def plot_by_season(df, player_name):
 
 
 # ---------------------------------------------------------
-# 5. Startable Probability Curve
-# ---------------------------------------------------------
-def plot_startable_prob(df, player_name):
-    ensure_dir()
-    plt.figure(figsize=(12, 5))
-
-    plt.plot(df["week"], df["predicted_startable_prob"], marker="o", label="Predicted Probability")
-    plt.scatter(df["week"], df["actual_startable"], color="green", label="Actual Startable (0/1)")
-
-    plt.axhline(0.5, linestyle="--", color="red", label="Threshold 0.5")
-
-    plt.title(f"{player_name} – Startable Probability Over Time")
-    plt.xlabel("Week")
-    plt.ylabel("Probability")
-    plt.grid(True)
-    plt.legend()
-    plt.tight_layout()
-    plt.savefig(f"{PLOT_DIR}/{player_name}_startable_prob.png", dpi=150)
-    plt.close()
-
-
-# ---------------------------------------------------------
-# 6. Classification Confusion Timeline
+# 5. Startable (10+ Points) Timeline
 # ---------------------------------------------------------
 def plot_confusion_timeline(df, player_name):
     ensure_dir()
@@ -128,7 +106,7 @@ def plot_confusion_timeline(df, player_name):
 
     plt.scatter(df["week"], df["predicted_startable"], c=colors, s=80)
 
-    plt.title(f"{player_name} – Classification Timeline (Green=Correct, Red=Wrong)")
+    plt.title(f"{player_name} – Startable (10+ Points) Timeline (Green=Correct, Red=Wrong)")
     plt.xlabel("Week")
     plt.ylabel("Predicted Startable (0/1)")
     plt.grid(True)
@@ -138,7 +116,7 @@ def plot_confusion_timeline(df, player_name):
 
 
 # ---------------------------------------------------------
-# 7. Spike Week Detection
+# 6. Spike Week Detection
 # ---------------------------------------------------------
 def plot_spike_detection(df, player_name, spike_threshold=20):
     ensure_dir()
@@ -161,26 +139,7 @@ def plot_spike_detection(df, player_name, spike_threshold=20):
 
 
 # ---------------------------------------------------------
-# 8. Error vs Predicted Probability (Calibration Insight)
-# ---------------------------------------------------------
-def plot_error_vs_prob(df, player_name):
-    ensure_dir()
-    abs_error = np.abs(df["actual"] - df["predicted_points"])
-
-    plt.figure(figsize=(8, 6))
-    sns.regplot(x=df["predicted_startable_prob"], y=abs_error, lowess=True)
-
-    plt.title(f"{player_name} – Error vs Startable Probability")
-    plt.xlabel("Predicted Startable Probability")
-    plt.ylabel("Absolute Error")
-    plt.grid(True)
-    plt.tight_layout()
-    plt.savefig(f"{PLOT_DIR}/{player_name}_error_vs_prob.png", dpi=150)
-    plt.close()
-
-
-# ---------------------------------------------------------
-# 9. Rolling MAE
+# 7. Rolling MAE
 # ---------------------------------------------------------
 def plot_rolling_mae(df, player_name, window=3):
     ensure_dir()
@@ -198,7 +157,7 @@ def plot_rolling_mae(df, player_name, window=3):
 
 
 # ---------------------------------------------------------
-# 10. Player Dashboard (Multi‑subplot)
+# 8. Player Dashboard (Multi‑subplot)
 # ---------------------------------------------------------
 def plot_dashboard(df, player_name):
     ensure_dir()
@@ -218,17 +177,15 @@ def plot_dashboard(df, player_name):
     axs[0, 1].set_title("Residuals")
     axs[0, 1].grid(True)
 
-    # Startable probability
-    axs[1, 0].plot(df["week"], df["predicted_startable_prob"], marker="o")
-    axs[1, 0].scatter(df["week"], df["actual_startable"], color="green")
-    axs[1, 0].axhline(0.5, linestyle="--", color="red")
-    axs[1, 0].set_title("Startable Probability")
+    # Predicted against actual
+    axs[1, 0].scatter(df["actual"], df["predicted_points"])
+    axs[1, 0].axline((0, 0), slope=1, linestyle="--", color="red")
+    axs[1, 0].set_title("Predicted (y) vs Actual (x)")
     axs[1, 0].grid(True)
 
-    # Error vs probability
-    abs_error = np.abs(df["actual"] - df["predicted_points"])
-    axs[1, 1].scatter(df["predicted_startable_prob"], abs_error)
-    axs[1, 1].set_title("Error vs Probability")
+    # Absolute error
+    axs[1, 1].bar(df["week"], np.abs(residuals))
+    axs[1, 1].set_title("Absolute Error by Week")
     axs[1, 1].grid(True)
 
     plt.suptitle(f"{player_name} – Player Dashboard", fontsize=16)
@@ -245,9 +202,7 @@ def generate_all_player_plots(df, player_name):
     plot_scatter(df, player_name)
     plot_residuals(df, player_name)
     plot_by_season(df, player_name)
-    plot_startable_prob(df, player_name)
     plot_confusion_timeline(df, player_name)
     plot_spike_detection(df, player_name)
-    plot_error_vs_prob(df, player_name)
     plot_rolling_mae(df, player_name)
     plot_dashboard(df, player_name)

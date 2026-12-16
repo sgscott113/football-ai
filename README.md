@@ -1,88 +1,71 @@
-# Fantasy Football RB Points Prediction
+# Fantasy Football RB Points Predictor
 
-Summary
-This directory contains the code for the final project of the DSCI_D590 AI On Ramp course. The project builds a sequence-based model (Transformer) to predict fantasy points (PPR) for running backs using an 8-week history. It includes data ingestion, dataset utilities, model definition, training/evaluation pipelines, backtesting and visualizations.
+Predicts weekly PPR points for NFL running backs. A small Transformer reads each player's last 8 games plus the upcoming matchup, and has to beat simpler models on past seasons to stay in use.
 
-Contents
-- backtest_module.py — helper functions to backtest predictions for a player/league.
-- baseline.py — simple linear regression baseline that trains/evaluates on the flattened 8-week features.
-- config.py — feature / target names and other lightweight configuration.
-- data_load.py — downloads NFL weekly data, cleans it, builds 8‑week sequences and saves CSV splits:
-  - rb_sequences_full.csv
-  - rb_train.csv
-  - rb_val.csv
-  - rb_test.csv
-- dataset.py — RBSequenceDataset (PyTorch Dataset) that returns:
-  - seq_feats [T, F], seq_mask [T], context_feats [C], y_reg, y_cls
-- evaluate_model.py — functions to backtest/evaluate model on players and the league; returns metrics & league DataFrame.
-- league_visualization.py — functions to generate league-level plots (MAE heatmap, ROC, calibration, etc.).
-- player_visualization.py — functions to generate player-level plots and dashboards.
-- model.py — RBTransformerModel (positional encoding, transformer encoder, regression + 3‑class classification head).
-- run_experiment.py — high-level experiment runner: builds datasets, initializes model, trains, loads best checkpoint, evaluates and generates plots.
-- train.py — training & evaluation functions (train_one_epoch, evaluate, run_training).
+## Setup
 
-Requirements
-A requirements.txt file has been added. Install non-PyTorch dependencies with:
+Python 3.14, from the repository root:
 
-pip install -r requirements.txt
+    python -m venv .venv
+    source .venv/bin/activate
+    pip install -r requirements.txt
 
-Important: For PyTorch (torch) install the wheel that matches your CUDA runtime. Example for CUDA 12.8:
+On Linux the default torch wheel includes CUDA support. If it doesn't match your GPU driver, pick another at https://pytorch.org/get-started/locally. Everything falls back to the CPU when there is no GPU.
 
-pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu128
-See https://pytorch.org/get-started/locally for the exact command for your environment.
+## Weekly predictions
 
-Quick start (recommended)
-1. Clone repository and change directory
-   git clone https://github.com/sgscott113/sgsDSCID590_aiOnRamp.git
-   cd sgsDSCID590_aiOnRamp
+    python predict.py                        # next week with games to play
+    python predict.py --season 2026 --week 15
+    python predict.py --model ridge          # simpler model, trains instantly
 
-2. Install dependencies
-   pip install -r final_project2/requirements.txt
-   pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu128
+This downloads the latest data, retrains on every game before that week, and saves a ranked list to `data/predictions/`.
 
-3. Prepare data (downloads NFL weekly data and creates sequence CSVs)
-   python final_project2/data_load.py
-   Output files will be saved to final_project2/data/
+- Run it after Monday night's stats are published, and again after the final injury reports.
+- Predictions assume the player plays. Players listed as Out or Doubtful are put last, without a rank.
+- `teammate_touches_out` is the work (carries and targets a game) left behind by teammates who are out.
+- It stops with an error if stats or snap counts for a finished game aren't published yet.
+- Week 1 can't be predicted until nflverse publishes that season's files.
 
-4. Run the full experiment (train, evaluate, plots)
-   python final_project2/run_experiment.py
-   This script:
-   - Initializes RBTransformerModel
-   - Trains with early stopping and saves best model at final_project2/data/best_model.pth
-   - Evaluates on test season (default 2024)
-   - Runs a backtest for a sample player and generates player/league plots
+## Comparing models
 
-Common single-step usage
-- Baseline evaluation:
-  python final_project2/baseline.py
+    python data_load.py                      # build the train/validation/test files
+    python benchmark.py                      # score every model on the validation season
+    python benchmark.py --by-week
+    python run_experiment.py                 # one Transformer in detail, with plots
 
-- Data pipeline only:
-  python final_project2/data_load.py
+Rules:
 
-- Run full experiment (training + evaluation + plots):
-  python final_project2/run_experiment.py
+- Seasons are set in `config.py`: train 2013-2023, validation 2024, test 2025. Rerun `data_load.py` after changing them.
+- The main metric is MAE in PPR points. "Regulars" average 8+ carries and targets over their recent games.
+- Make every modelling decision on past seasons up to 2024. Only run `python benchmark.py --final-test` once v1 is finished.
+- The model `predict.py` uses by default (`DEFAULT_MODEL`) should be the benchmark's winner.
 
-Notes on configuration
-- The main feature list and target name are in final_project2/config.py. Edit config.py if you want to change which columns are used.
-- run_experiment.py accepts parameters (inside the file’s run_experiment function signature). To change hyperparameters (batch size, lr, epochs, save path), edit run_experiment.py or import/run the function from a Python session.
+## Model inputs
 
-Outputs
-Suggested output directories (and where scripts write by default):
-- final_project2/data/
-  - rb_sequences_full.csv, rb_train.csv, rb_val.csv, rb_test.csv
-  - best_model.pth
-  - plots/players/
-  - plots/league/
+- Last 8 games, across seasons: carries, targets, yards, touchdowns, PPR points and share of snaps.
+- Matchup: RB points the opponent has allowed recently, the team's implied score and spread from betting lines, home or away.
+- Availability: teammates' work left behind by absences, weeks missed, games this season, change of team.
 
-Reproducibility & PyTorch (CUDA) advice
-- The repo pins non-PyTorch packages in final_project2/requirements.txt for reproducibility.
-- Do NOT force a CUDA-specific torch wheel in requirements.txt. Install the correct PyTorch wheel for your CUDA version (CUDA 12.8 in your environment) using the official PyTorch instructions. This prevents installing an incompatible wheel.
+## Files
 
-Developer / contributor notes
-- train.py provides modular training utilities. If you want to run only training or integrate with other experiment frameworks, import run_training() and evaluate() from final_project2/train.py.
-- If you add heavy outputs (models, figures, logs), add them to .gitignore (e.g., final_project2/data/models/, final_project2/data/plots/).
-- Consider adding an INSTALL.md or Dockerfile for fully reproducible environments.
+| File | Purpose |
+|---|---|
+| `predict.py` | Weekly predictions |
+| `benchmark.py` | Compares all models on the same games |
+| `baseline.py` | Simple models to beat |
+| `model.py`, `dataset.py`, `train.py` | The Transformer, its data format and training |
+| `data_load.py` | Cleans stats, builds game histories, writes the splits |
+| `features.py` | Matchup, betting and availability inputs |
+| `download.py` | Cached nflverse downloads |
+| `config.py` | Paths, season splits and the list of inputs |
+| `metrics.py`, `evaluate_model.py` | Shared metrics and the detailed report |
+| `run_experiment.py`, `*_visualization.py` | Detailed run and plots |
+| `position_config.py` | Settings for other positions, not used yet |
 
-Troubleshooting
-- If data_load.py fails to download data, ensure nfl_data_py is installed and your network allows access. Check package docs: https://github.com/ckornacker/nfl_data_py
-- If CUDA/PyTorch issues occur, verify your NVIDIA driver and CUDA compatibility with nvidia-smi and the PyTorch install guide.
+## Tests
+
+    python -m pytest
+
+## Data
+
+All data comes from [nflverse](https://github.com/nflverse/nflverse-data/releases) and is cached in `data/raw/`. Files for a season still in progress are downloaded again on each run. Nothing under `data/` is committed.

@@ -7,8 +7,11 @@ seaborn>=0.12
 statsmodels>=0.14
 tqdm>=4.64
 
-# NFL data ingestion - use requests to fetch nfl-data-py data directly
+# NFL data ingestion - downloads nflverse release files directly
 requests>=2.31
 
 # Deep learning
 torch>=2.0
+
+# Tests
+pytest>=8.0

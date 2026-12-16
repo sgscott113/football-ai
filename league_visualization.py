@@ -10,7 +10,7 @@ import matplotlib.pyplot as plt
 import seaborn as sns
 from sklearn.metrics import roc_curve, auc, precision_recall_curve
 
-LEAGUE_PLOT_DIR = "final_project2/data/plots/league"
+from config import LEAGUE_PLOT_DIR
 
 
 def ensure_dir():
@@ -114,23 +114,21 @@ def plot_spike_summary(df, spike_threshold=20):
 
 
 # ---------------------------------------------------------
-# 6. Calibration Curve (Startable Probability)
+# 6. Calibration Curve (Predicted vs Actual Points)
 # ---------------------------------------------------------
 def plot_calibration_curve(df, bins=10):
     ensure_dir()
 
-    df["bin"] = pd.qcut(df["predicted_startable_prob"], q=bins, duplicates="drop")
-    grouped = df.groupby("bin", observed=True).agg(
-        mean_pred=("predicted_startable_prob", "mean"),
-        actual_rate=("actual_startable", "mean")
-    )
+    df["bin"] = pd.qcut(df["predicted_points"], q=bins, duplicates="drop")
+    grouped = df.groupby("bin", observed=True)[["predicted_points", "actual"]].mean()
+    top = grouped.to_numpy().max()
 
     plt.figure(figsize=(8, 6))
-    plt.plot(grouped["mean_pred"], grouped["actual_rate"], marker="o")
-    plt.plot([0, 1], [0, 1], linestyle="--", color="gray")
-    plt.title("Calibration Curve (Startable Probability)")
-    plt.xlabel("Predicted Probability")
-    plt.ylabel("Actual Startable Rate")
+    plt.plot(grouped["predicted_points"], grouped["actual"], marker="o")
+    plt.plot([0, top], [0, top], linestyle="--", color="gray")
+    plt.title("Calibration Curve (Predicted vs Actual Points)")
+    plt.xlabel("Average Predicted Points")
+    plt.ylabel("Average Actual Points")
     plt.grid(True)
     plt.tight_layout()
     plt.savefig(f"{LEAGUE_PLOT_DIR}/calibration_curve.png", dpi=150)
@@ -143,13 +141,13 @@ def plot_calibration_curve(df, bins=10):
 def plot_roc_curve(df):
     ensure_dir()
 
-    fpr, tpr, _ = roc_curve(df["actual_startable"], df["predicted_startable_prob"])
+    fpr, tpr, _ = roc_curve(df["actual_startable"], df["predicted_points"])
     roc_auc = auc(fpr, tpr)
 
     plt.figure(figsize=(8, 6))
     plt.plot(fpr, tpr, label=f"AUC = {roc_auc:.3f}")
     plt.plot([0, 1], [0, 1], linestyle="--", color="gray")
-    plt.title("ROC Curve")
+    plt.title("ROC Curve (Scoring 10+ Points)")
     plt.xlabel("False Positive Rate")
     plt.ylabel("True Positive Rate")
     plt.legend()
@@ -166,12 +164,12 @@ def plot_precision_recall_curve(df):
     ensure_dir()
 
     precision, recall, _ = precision_recall_curve(
-        df["actual_startable"], df["predicted_startable_prob"]
+        df["actual_startable"], df["predicted_points"]
     )
 
     plt.figure(figsize=(8, 6))
     plt.plot(recall, precision)
-    plt.title("Precision-Recall Curve")
+    plt.title("Precision-Recall Curve (Scoring 10+ Points)")
     plt.xlabel("Recall")
     plt.ylabel("Precision")
     plt.grid(True)
