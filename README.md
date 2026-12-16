@@ -7,6 +7,7 @@ Contents
 - backtest_module.py — helper functions to backtest predictions for a player/league.
 - baseline.py — simple models (recent averages, linear, ridge) that the Transformer has to beat.
 - benchmark.py — scores every model on the same rows with the same metrics.
+- predict.py — ranked RB predictions for an upcoming week.
 - metrics.py — point-prediction metrics shared by all scripts.
 - config.py — feature / target names and other lightweight configuration.
 - data_load.py — downloads NFL weekly data, cleans it, builds 8‑week sequences and saves CSV splits:
@@ -50,6 +51,13 @@ Quick start (recommended)
    - Trains with early stopping and saves best model at data/best_model.pth
    - Evaluates on the validation season
    - Runs a backtest for a sample player and generates player/league plots
+
+Weekly predictions
+  python predict.py
+- Finds the next week with games to play, downloads the latest stats, rosters, schedule and injury report, and saves a ranked list to data/predictions/. Add --season and --week to choose a week.
+- Uses ridge regression (PRODUCTION_MODEL in baseline.py), refitted each time on every game before that week.
+- Predictions assume the player plays. Injury status is shown but doesn't change the number. Players ruled out are listed last.
+- Run it after Monday night's stats are published, and again after the final injury reports.
 
 Common single-step usage
 - Compare all models on the validation season (--by-week adds a weekly breakdown):

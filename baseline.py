@@ -58,3 +58,6 @@ BASELINES = {
         lambda: make_pipeline(StandardScaler(), RidgeCV(alphas=np.logspace(0, 4, 17)))
     ),
 }
+
+# Used by predict.py. Change it only when another model wins in benchmark.py.
+PRODUCTION_MODEL = "Ridge regression"

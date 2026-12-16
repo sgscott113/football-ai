@@ -3,6 +3,8 @@ Fantasy Football RB Points Prediction - Part 1: Data Acquisition
 This script downloads and preprocesses NFL running back data for fantasy point prediction.
 """
 
+from datetime import datetime
+
 import pandas as pd
 import requests
 
@@ -24,11 +26,8 @@ SEQUENCE_STATS = {
     'fantasy_points_ppr': 'points',
 }
 
-# Weekly player stats published by nflverse, one file per season
-STATS_URL = (
-    "https://github.com/nflverse/nflverse-data/releases/download/"
-    "stats_player/stats_player_week_{year}.csv"
-)
+# nflverse publishes each dataset as files attached to a GitHub release
+NFLVERSE_URL = "https://github.com/nflverse/nflverse-data/releases/download"
 
 REQUIRED_COLUMNS = [
     'player_id', 'player_name', 'position', 'season', 'season_type', 'week', 'opponent_team', 'team',
@@ -41,29 +40,36 @@ STAT_COLUMNS = [
     'receiving_yards', 'receiving_tds', 'fantasy_points_ppr',
 ]
 
-def download_season(year, refresh=False):
-    """Return the path to one season's raw CSV, downloading it if it isn't cached"""
-    path = RAW_DIR / f"stats_player_week_{year}.csv"
+def download_file(release, filename, refresh=False):
+    """Return the path to an nflverse file, downloading it if it isn't cached"""
+    path = RAW_DIR / filename
     if path.exists() and not refresh:
-        print(f"  {year}: using cached {path}")
         return path
 
-    url = STATS_URL.format(year=year)
+    url = f"{NFLVERSE_URL}/{release}/{filename}"
     try:
         response = requests.get(url, timeout=60)
         response.raise_for_status()
     except requests.RequestException as e:
-        raise RuntimeError(f"Could not download {year} player stats from {url}: {e}") from e
+        raise RuntimeError(f"Could not download {url}: {e}") from e
 
     RAW_DIR.mkdir(parents=True, exist_ok=True)
     # Write then rename, so an interrupted write never leaves a partial cached file
     tmp = path.with_suffix(".tmp")
     tmp.write_bytes(response.content)
     tmp.replace(path)
-    print(f"  {year}: downloaded {len(response.content) / 1e6:.1f} MB")
+    print(f"  Downloaded {filename} ({len(response.content) / 1e6:.1f} MB)")
     return path
 
-def load_raw_data(years=YEARS, refresh=False):
+def download_season_file(release, prefix, year):
+    """Like download_file, but re-downloads a copy saved before that season was over"""
+    filename = f"{prefix}_{year}.csv"
+    path = RAW_DIR / filename
+    season_over = datetime(year + 1, 3, 1).timestamp()
+    stale = path.exists() and path.stat().st_mtime < season_over
+    return download_file(release, filename, refresh=stale)
+
+def load_raw_data(years=YEARS):
     """
     Load weekly player stats from nflverse.
 
@@ -73,7 +79,7 @@ def load_raw_data(years=YEARS, refresh=False):
 
     seasons = []
     for year in years:
-        path = download_season(year, refresh=refresh)
+        path = download_season_file("stats_player", "stats_player_week", year)
         season_df = pd.read_csv(path, low_memory=False)
 
         missing = [c for c in REQUIRED_COLUMNS if c not in season_df.columns]
