@@ -9,13 +9,12 @@ from config import RAW_DIR
 # nflverse publishes each dataset as files attached to a GitHub release
 NFLVERSE_URL = "https://github.com/nflverse/nflverse-data/releases/download"
 
-def download_file(release, filename, refresh=False):
-    """Return the path to an nflverse file, downloading it if it isn't cached"""
+def download_url(url, filename, refresh=False):
+    """Return the path to a cached file, downloading it if it isn't there"""
     path = RAW_DIR / filename
     if path.exists() and not refresh:
         return path
 
-    url = f"{NFLVERSE_URL}/{release}/{filename}"
     try:
         response = requests.get(url, timeout=60)
         response.raise_for_status()
@@ -29,6 +28,10 @@ def download_file(release, filename, refresh=False):
     tmp.replace(path)
     print(f"  Downloaded {filename} ({len(response.content) / 1e6:.1f} MB)")
     return path
+
+def download_file(release, filename, refresh=False):
+    """Return the path to an nflverse file, downloading it if it isn't cached"""
+    return download_url(f"{NFLVERSE_URL}/{release}/{filename}", filename, refresh)
 
 def download_season_file(release, prefix, year):
     """Like download_file, but re-downloads a copy saved before that season was over"""

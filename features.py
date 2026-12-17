@@ -5,6 +5,7 @@ Everything here is known before kickoff. Injury reports and betting lines in pas
 seasons are the final ones, so predictions made early in a week see less than this.
 """
 
+import numpy as np
 import pandas as pd
 
 from download import download_file, download_season_file
@@ -13,11 +14,14 @@ from download import download_file, download_season_file
 TEAM_RENAMES = {"OAK": "LV", "SD": "LAC", "STL": "LA"}
 
 RULED_OUT = ["Out", "Doubtful"]
+# Inactives are only named on game day, so they count as available beforehand
+AVAILABLE_STATUSES = ["ACT", "INA"]
 RESERVE_STATUSES = ["RES", "RSN", "RSR", "PUP", "NWT", "SUS", "EXE"]
 
 # An absence only shifts work if it's recent; after that teammates' own history shows it
 RECENT_WEEKS = 4
 DEFENSE_GAMES = 8
+TEAM_GAMES = 8
 
 
 def load_context_sources(years):
@@ -111,6 +115,70 @@ def absent_touches(games, injuries, rosters):
     return merged[["player_id", "season", "week", "team", "touches"]]
 
 
+def added_touches(games, injuries, rosters, schedule_teams):
+    """
+    Average touches of each available RB, scaled by the share of his team's recent games he missed.
+
+    A back's own history looks too good when it was built while a teammate was hurt or
+    playing elsewhere. This is the work now back in competition.
+    """
+    hurt = injuries[injuries["report_status"].isin(RULED_OUT)][["gsis_id", "season", "week"]]
+    available = rosters[(rosters["position"] == "RB") & rosters["status"].isin(AVAILABLE_STATUSES)]
+    available = available[["gsis_id", "season", "week", "team"]].dropna()
+    available = available.drop_duplicates(["gsis_id", "season", "week"])
+    available = available.merge(hurt.drop_duplicates(), how="left", indicator=True)
+    available = available[available["_merge"] == "left_only"].drop(columns="_merge")
+    available = available.rename(columns={"gsis_id": "player_id"})
+
+    # Number each team's games by how many it had already played, so games still to come
+    # never count as missed
+    played = games[["player_id", "season", "week", "recent_team"]].rename(columns={"recent_team": "team"})
+    team_weeks = schedule_teams[["season", "week", "team"]].sort_values(["team", "season", "week"])
+    team_weeks = team_weeks.merge(
+        played[["season", "week", "team"]].drop_duplicates().assign(done=1), how="left"
+    )
+    done = team_weeks["done"].fillna(0)
+    team_weeks["game"] = (done.groupby(team_weeks["team"]).cumsum() - done).astype(int)
+    available = available.merge(team_weeks.drop(columns="done"), on=["season", "week", "team"])
+    played = played.merge(team_weeks[done.to_numpy() == 1].drop(columns="done"), on=["season", "week", "team"])
+
+    # Share of the team's last TEAM_GAMES games each available player missed
+    available = available.reset_index(drop=True)
+    recent = available.loc[available.index.repeat(TEAM_GAMES), ["player_id", "team", "game"]]
+    recent["row"] = recent.index
+    recent["game"] -= np.tile(np.arange(1, TEAM_GAMES + 1), len(available))
+    recent = recent[recent["game"] >= 0].merge(
+        played[["player_id", "team", "game"]].assign(there=1), on=["player_id", "team", "game"], how="left"
+    )
+    available["missed"] = 1 - recent["there"].fillna(0).groupby(recent["row"]).mean()
+
+    # His average touches, if he has played since the start of last season
+    form = games.assign(
+        when=games["season"] * 100 + games["week"], touches=games["carries"] + games["targets"]
+    ).sort_values("when")
+    form["touches"] = form.groupby("player_id")["touches"].transform(
+        lambda s: s.rolling(8, min_periods=1).mean()
+    )
+    form = form[["player_id", "when", "touches", "season"]].rename(columns={"season": "last_season"})
+    available["when"] = available["season"] * 100 + available["week"]
+    available = pd.merge_asof(
+        available.sort_values("when"), form, on="when", by="player_id", allow_exact_matches=False
+    )
+    available = available[available["season"] - available["last_season"] <= 1]
+    available["touches"] *= available["missed"].fillna(0)
+    return available[["player_id", "season", "week", "team", "touches"]]
+
+
+def teammates_total(rows, players):
+    """For each row, the touches in players summed over his team, leaving himself out"""
+    keys = ["season", "week", "team"]
+    total = players.groupby(keys)["touches"].sum().rename("total").reset_index()
+    own = players.rename(columns={"touches": "own"})
+    merged = rows[["player_id", *keys]].merge(total, on=keys, how="left")
+    merged = merged.merge(own, on=["player_id", *keys], how="left", validate="many_to_one")
+    return (merged["total"].fillna(0) - merged["own"].fillna(0)).to_numpy()
+
+
 def add_context(rows, games, sources):
     """Add every CONTEXT_FEATURES column to rows made by create_sequences"""
     rows = rows.rename(columns={"target_week": "week"})
@@ -127,13 +195,13 @@ def add_context(rows, games, sources):
         "opp_points_allowed": rows["opp_points_allowed"].mean(),
     })
 
-    # Work left behind by absent teammates
-    absent = absent_touches(games, sources["injuries"], sources["rosters"])
-    team_total = absent.groupby(["season", "week", "team"])["touches"].sum().rename("total")
-    own = absent.rename(columns={"touches": "own"})[["player_id", "season", "week", "team", "own"]]
-    rows = rows.merge(team_total.reset_index(), on=["season", "week", "team"], how="left")
-    rows = rows.merge(own, on=["player_id", "season", "week", "team"], how="left")
-    rows["teammate_touches_out"] = rows["total"].fillna(0) - rows["own"].fillna(0)
+    # Work left behind by absent teammates, and work coming back
+    rows["teammate_touches_out"] = teammates_total(
+        rows, absent_touches(games, sources["injuries"], sources["rosters"])
+    )
+    rows["teammate_touches_back"] = teammates_total(
+        rows, added_touches(games, sources["injuries"], sources["rosters"], teams)
+    )
 
     # How current the player's history is
     last = games[["player_id", "season", "week", "recent_team"]].sort_values(["player_id", "season", "week"])
@@ -154,6 +222,6 @@ def add_context(rows, games, sources):
 
     if len(rows) != size:
         raise ValueError("Adding context changed the number of rows")
-    return rows.drop(columns=["total", "own"]).rename(
+    return rows.rename(
         columns={"week": "target_week"}
     )

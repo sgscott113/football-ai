@@ -9,6 +9,7 @@ tqdm>=4.64
 
 # NFL data ingestion - downloads nflverse release files directly
 requests>=2.31
+pyarrow>=22.0
 
 # Deep learning
 torch>=2.0

@@ -22,15 +22,25 @@ This downloads the latest data, retrains on every game before that week, and sav
 
 - Run it after Monday night's stats are published, and again after the final injury reports.
 - Predictions assume the player plays. Players listed as Out or Doubtful are put last, without a rank.
-- `teammate_touches_out` is the work (carries and targets a game) left behind by teammates who are out.
+- `teammate_touches_out` is the work (carries and targets a game) left behind by teammates who are out. `teammate_touches_back` is work belonging to available teammates who missed some of the team's last 8 games.
 - It stops with an error if stats or snap counts for a finished game aren't published yet.
 - Week 1 can't be predicted until nflverse publishes that season's files.
+
+## Keeping score against the experts
+
+    python tracker.py                        # every finished week this season
+    python tracker.py --week 15              # one week, with the biggest disagreements
+
+Each `predict.py` run with the default model saves its predictions to `track_record/`, only for games that haven't kicked off. The last save before each kickoff is the one that counts. Commit that folder: it can't be recreated later.
+
+Expert rankings are used only here, for scoring. They never reach the model or the weekly list. The archive usually captures them on Fridays, so Thursday games count toward our average miss but not the comparison.
 
 ## Comparing models
 
     python data_load.py                      # build the train/validation/test files
     python benchmark.py                      # score every model on the validation season
     python benchmark.py --by-week
+    python expert_benchmark.py               # compare with FantasyPros expert rankings, 2021-2024
     python run_experiment.py                 # one Transformer in detail, with plots
 
 Rules:
@@ -44,7 +54,7 @@ Rules:
 
 - Last 8 games, across seasons: carries, targets, yards, touchdowns, PPR points and share of snaps.
 - Matchup: RB points the opponent has allowed recently, the team's implied score and spread from betting lines, home or away.
-- Availability: teammates' work left behind by absences, weeks missed, games this season, change of team.
+- Availability: teammates' work left behind by absences, work coming back as teammates return or join, weeks missed, games this season, change of team.
 
 ## Files
 
@@ -53,6 +63,8 @@ Rules:
 | `predict.py` | Weekly predictions |
 | `benchmark.py` | Compares all models on the same games |
 | `baseline.py` | Simple models to beat |
+| `tracker.py` | Scores saved weekly predictions against the experts |
+| `expert_benchmark.py` | Compares us with weekly expert consensus rankings |
 | `model.py`, `dataset.py`, `train.py` | The Transformer, its data format and training |
 | `data_load.py` | Cleans stats, builds game histories, writes the splits |
 | `features.py` | Matchup, betting and availability inputs |
@@ -68,4 +80,4 @@ Rules:
 
 ## Data
 
-All data comes from [nflverse](https://github.com/nflverse/nflverse-data/releases) and is cached in `data/raw/`. Files for a season still in progress are downloaded again on each run. Nothing under `data/` is committed.
+All data comes from [nflverse](https://github.com/nflverse/nflverse-data/releases) and is cached in `data/raw/`. Files for a season still in progress are downloaded again on each run. Nothing under `data/` is committed. Past expert rankings come from the [DynastyProcess](https://github.com/dynastyprocess/data) archive of FantasyPros.

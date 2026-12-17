@@ -56,6 +56,25 @@ def test_absent_teammates_work_counts_for_the_team_he_played_on():
     assert result.teammate_touches_out.to_dict() == {"A": 2.0, "B": 0.0}
 
 
+def test_returning_teammate_counts_by_the_share_of_games_he_missed():
+    raw, sources = inputs()
+    # C averaged 2 touches for IND in weeks 1-4, then missed 6 of the last 8 games
+    c = make_games("C", 2021, range(1, 5), 1)
+    raw = pd.concat([raw, c.drop(columns="offense_pct")])
+    on_reserve = run(raw, sources, 11).set_index("player_id")
+    assert on_reserve.teammate_touches_back["A"] == 0
+
+    sources["rosters"].loc[sources["rosters"].gsis_id == "C", "status"] = "ACT"
+    back = run(raw, sources, 11).set_index("player_id")
+    assert back.teammate_touches_back["A"] == 1.5
+    assert back.teammate_touches_back["C"] == 0
+
+    # Week 11 hasn't been played, so it isn't a game he missed
+    sources["rosters"]["week"] = sources["injuries"]["week"] = 12
+    later = run(raw, sources, 12).set_index("player_id")
+    assert later.teammate_touches_back["A"] == 1.5
+
+
 def test_later_games_never_change_a_prediction():
     raw, sources = inputs(week=9)
     before = run(raw, sources, 9)
