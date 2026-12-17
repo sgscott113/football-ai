@@ -115,6 +115,17 @@ def absent_touches(games, injuries, rosters):
     return merged[["player_id", "season", "week", "team", "touches"]]
 
 
+def available_backs(injuries, rosters):
+    """RBs on an active roster each week who weren't ruled out beforehand"""
+    hurt = injuries[injuries["report_status"].isin(RULED_OUT)][["gsis_id", "season", "week"]]
+    available = rosters[(rosters["position"] == "RB") & rosters["status"].isin(AVAILABLE_STATUSES)]
+    available = available[["gsis_id", "season", "week", "team"]].dropna()
+    available = available.drop_duplicates(["gsis_id", "season", "week"])
+    available = available.merge(hurt.drop_duplicates(), how="left", indicator=True)
+    available = available[available["_merge"] == "left_only"].drop(columns="_merge")
+    return available.rename(columns={"gsis_id": "player_id"})
+
+
 def added_touches(games, injuries, rosters, schedule_teams):
     """
     Average touches of each available RB, scaled by the share of his team's recent games he missed.
@@ -122,13 +133,7 @@ def added_touches(games, injuries, rosters, schedule_teams):
     A back's own history looks too good when it was built while a teammate was hurt or
     playing elsewhere. This is the work now back in competition.
     """
-    hurt = injuries[injuries["report_status"].isin(RULED_OUT)][["gsis_id", "season", "week"]]
-    available = rosters[(rosters["position"] == "RB") & rosters["status"].isin(AVAILABLE_STATUSES)]
-    available = available[["gsis_id", "season", "week", "team"]].dropna()
-    available = available.drop_duplicates(["gsis_id", "season", "week"])
-    available = available.merge(hurt.drop_duplicates(), how="left", indicator=True)
-    available = available[available["_merge"] == "left_only"].drop(columns="_merge")
-    available = available.rename(columns={"gsis_id": "player_id"})
+    available = available_backs(injuries, rosters)
 
     # Number each team's games by how many it had already played, so games still to come
     # never count as missed
@@ -180,7 +185,7 @@ def teammates_total(rows, players):
 
 
 def add_context(rows, games, sources):
-    """Add every CONTEXT_FEATURES column to rows made by create_sequences"""
+    """Add every GAME_FEATURES column to rows made by create_sequences"""
     rows = rows.rename(columns={"target_week": "week"})
     size = len(rows)
     teams = team_games(sources["schedule"])
@@ -204,21 +209,27 @@ def add_context(rows, games, sources):
     )
 
     # How current the player's history is
-    last = games[["player_id", "season", "week", "recent_team"]].sort_values(["player_id", "season", "week"])
-    timeline = pd.concat([
-        last.assign(is_row=0),
-        rows[["player_id", "season", "week"]].assign(recent_team=rows["team"], is_row=1),
-    ]).drop_duplicates(["player_id", "season", "week"], keep="last")
-    timeline = timeline.sort_values(["player_id", "season", "week"])
-    previous = timeline.groupby("player_id")[["season", "week", "recent_team"]].shift(1)
-    same_season = previous["season"] == timeline["season"]
-    timeline["weeks_missed"] = (timeline["week"] - previous["week"] - 1).where(same_season, 0).clip(0, 8)
-    timeline["changed_team"] = (previous["recent_team"] != timeline["recent_team"]).astype(float)
-    timeline["games_this_season"] = timeline.groupby(["player_id", "season"]).cumcount().clip(upper=8)
-    rows = rows.merge(
-        timeline[["player_id", "season", "week", "weeks_missed", "changed_team", "games_this_season"]],
-        on=["player_id", "season", "week"], how="left",
-    )
+    last = games[["player_id", "season", "week", "recent_team"]].sort_values(["season", "week"])
+    last = last.assign(
+        when=last["season"] * 100 + last["week"],
+        last_season=last["season"], last_week=last["week"],
+        games_that_season=last.groupby(["player_id", "season"]).cumcount() + 1,
+    ).drop(columns=["season", "week"])
+    rows["when"], rows["order"] = rows["season"] * 100 + rows["week"], np.arange(len(rows))
+    rows = pd.merge_asof(
+        rows.sort_values("when"), last, on="when", by="player_id", allow_exact_matches=False
+    ).sort_values("order").reset_index(drop=True)
+    same_season = rows["last_season"] == rows["season"]
+    rows["weeks_missed"] = (rows["week"] - rows["last_week"] - 1).where(same_season, 0).clip(0, 8)
+    rows["changed_team"] = (rows["recent_team"] != rows["team"]).astype(float)
+    rows["games_this_season"] = rows["games_that_season"].where(same_season, 0).clip(upper=8)
+    rows = rows.drop(columns=["when", "order", "recent_team", "last_season", "last_week", "games_that_season"])
+
+    # Not a model input by itself, but it changes the chance of playing
+    questionable = sources["injuries"].query("report_status == 'Questionable'")
+    questionable = questionable[["gsis_id", "season", "week"]].drop_duplicates().assign(questionable=1.0)
+    rows = rows.merge(questionable.rename(columns={"gsis_id": "player_id"}), on=["player_id", "season", "week"], how="left")
+    rows["questionable"] = rows["questionable"].fillna(0.0)
 
     if len(rows) != size:
         raise ValueError("Adding context changed the number of rows")

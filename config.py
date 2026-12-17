@@ -20,8 +20,10 @@ LEAGUE_PLOT_DIR = DATA_DIR / "plots" / "league"
 
 # Season splits. Make every modelling decision on VAL_SEASON; score TEST_SEASON
 # only once v1 is finished, so it stays an honest estimate.
-# 2013 is the earliest start: nflverse has no snap counts before it.
-TRAIN_SEASONS = list(range(2013, 2024))
+# 2013 is the earliest usable season: nflverse has no snap counts before it. It only
+# teaches the workload models, which need an earlier season to learn from.
+FIRST_SEASON = 2013
+TRAIN_SEASONS = list(range(2014, 2024))
 VAL_SEASON = 2024
 TEST_SEASON = 2025
 
@@ -34,10 +36,16 @@ SEQUENCE_FEATURES = [
 ]
 
 # What's known about the upcoming game; see features.py
-CONTEXT_FEATURES = [
+GAME_FEATURES = [
     "opp_points_allowed", "implied_total", "spread", "is_home",
     "teammate_touches_out", "teammate_touches_back", "weeks_missed", "changed_team", "games_this_season",
 ]
+
+# The player's expected work and his backfield's; see workload.py
+WORKLOAD_FEATURES = [
+    "solo_touches", "expected_touches", "team_touches_expected", "rival_touches_expected",
+]
+CONTEXT_FEATURES = GAME_FEATURES + WORKLOAD_FEATURES
 
 # Oldest game first
 sequence_columns = [

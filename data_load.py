@@ -3,14 +3,15 @@ Fantasy Football RB Points Prediction - Part 1: Data Acquisition
 This script downloads and preprocesses NFL running back data for fantasy point prediction.
 """
 
+import numpy as np
 import pandas as pd
 
-from config import DATA_DIR, SEQUENCE_LENGTH, TEST_SEASON, TRAIN_SEASONS, VAL_SEASON
+from config import DATA_DIR, FIRST_SEASON, SEQUENCE_LENGTH, TEST_SEASON, TRAIN_SEASONS, VAL_SEASON
 from download import download_season_file
 from features import add_context, add_snap_share, load_context_sources
 
 # Configuration
-YEARS = [*TRAIN_SEASONS, VAL_SEASON, TEST_SEASON]
+YEARS = [FIRST_SEASON, *TRAIN_SEASONS, VAL_SEASON, TEST_SEASON]
 POSITION = 'RB'
 
 # nflverse stat -> name used in the week_minus_N_* feature columns
@@ -80,9 +81,12 @@ def filter_and_clean(weekly_data):
     print(f"Cleaned data: {len(rb_clean)} RB-week records")
     return rb_clean
 
-def create_sequences(rb_clean):
+def create_sequences(games, without_stats=None):
     """
-    One row per game, with the player's previous SEQUENCE_LENGTH games as features.
+    One row per player and week, with the previous SEQUENCE_LENGTH games as features.
+
+    without_stats adds player-weeks with no game: ones still to come, or where the
+    player sat out. They get a row but never count as history.
 
     History runs across seasons and only looks backwards. When a player has fewer
     earlier games, the oldest slots are left empty (NaN) and games_available says
@@ -90,29 +94,50 @@ def create_sequences(rb_clean):
     """
     print(f"\nCreating sequences of up to {SEQUENCE_LENGTH} games...")
 
-    games = rb_clean.sort_values(['player_id', 'season', 'week']).reset_index(drop=True)
-    by_player = games.groupby('player_id')
+    games = games.sort_values(['player_id', 'season', 'week']).reset_index(drop=True)
+    rows = games[['player_id', 'player_name', 'season', 'week', 'opponent_team', 'recent_team', 'fantasy_points_ppr']]
+    rows = rows.rename(columns={
+        'week': 'target_week', 'opponent_team': 'opponent', 'recent_team': 'team',
+        'fantasy_points_ppr': 'target_points',
+    })
+    if without_stats is not None:
+        extra = without_stats.rename(columns={'week': 'target_week'})
+        rows = pd.concat([rows, extra[[c for c in rows.columns if c in extra.columns]]], ignore_index=True)
 
-    columns = {
-        'player_id': games['player_id'],
-        'player_name': games['player_name'],
-        'season': games['season'],
-        'target_week': games['week'],
-        'opponent': games['opponent_team'],
-        'team': games['recent_team'],
-        'target_points': games['fantasy_points_ppr'],
-        'games_available': by_player.cumcount().clip(upper=SEQUENCE_LENGTH),
-    }
+    # Find each row's latest earlier game, then count back from it
+    played = pd.DataFrame({
+        'player_id': games['player_id'], 'when': games['season'] * 100 + games['week'],
+        'game': games.index, 'so_far': games.groupby('player_id').cumcount() + 1,
+    })
+    rows['when'] = rows['season'] * 100 + rows['target_week']
+    rows = pd.merge_asof(
+        rows.sort_values('when', kind='stable'), played.sort_values('when'),
+        on='when', by='player_id', allow_exact_matches=False,
+    )
+    no_history = rows['game'].isna()
+    rows = rows[~no_history].sort_values(['player_id', 'when']).reset_index(drop=True)
+    latest, so_far = rows['game'].astype(int).to_numpy(), rows['so_far'].astype(int)
+
+    columns = {'games_available': so_far.clip(upper=SEQUENCE_LENGTH)}
     for k in range(SEQUENCE_LENGTH, 0, -1):
+        position = (latest - (k - 1)).clip(min=0)
         for stat, short_name in SEQUENCE_STATS.items():
-            columns[f'week_minus_{k}_{short_name}'] = by_player[stat].shift(k)
+            values = games[stat].to_numpy()[position]
+            columns[f'week_minus_{k}_{short_name}'] = np.where(so_far >= k, values, np.nan)
 
-    sequences_df = pd.DataFrame(columns)
-    has_history = sequences_df['games_available'] > 0
-    print(f"Created {has_history.sum()} samples "
-          f"({(~has_history).sum()} first career games in the data have no history)")
+    print(f"Created {len(rows)} samples ({no_history.sum()} rows had no earlier game)")
+    rows = rows.drop(columns=['when', 'game', 'so_far'])
+    return pd.concat([rows, pd.DataFrame(columns)], axis=1)
 
-    return sequences_df[has_history].reset_index(drop=True)
+def build_rows(games, sources, upcoming=None):
+    """Every model input for every game, plus rows for upcoming player-weeks"""
+    from workload import add_workload, backs_without_a_game
+
+    extra = backs_without_a_game(games, sources)
+    if upcoming is not None:
+        extra = pd.concat([upcoming, extra]).drop_duplicates(['player_id', 'season', 'week'])
+    rows = add_context(create_sequences(games, extra), games, sources)
+    return add_workload(rows, games, sources)
 
 def create_train_val_test_split(sequences_df):
     """
@@ -160,11 +185,12 @@ def main():
     # Step 2: Clean and filter
     games = add_snap_share(filter_and_clean(weekly_data), sources["snaps"])
 
-    # Step 3: Create sequences
-    sequences_df = create_sequences(games)
+    # Step 3: Build the inputs
+    rows = build_rows(games, sources)
 
-    # Step 4: Add matchup, betting and availability context
-    sequences_df = add_context(sequences_df, games, sources)
+    # Step 4: Keep games that were played, in the seasons we train and score on
+    keep = rows['target_points'].notna() & (rows['season'] > FIRST_SEASON)
+    sequences_df = rows[keep].reset_index(drop=True)
 
     # Step 5: Get statistics
     get_basic_stats(sequences_df)

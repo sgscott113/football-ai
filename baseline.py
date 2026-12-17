@@ -27,9 +27,9 @@ def recent_average(games):
     return fit
 
 
-def with_gaps_filled(df):
+def with_gaps_filled(df, columns=feature_columns):
     """Features with games a player doesn't have yet set to their average so far"""
-    features = df[feature_columns].copy()
+    features = df[columns].copy()
     for stat in SEQUENCE_FEATURES:
         cols = [c for c in sequence_columns if c.split("_", 3)[3] == stat]
         average = features[cols].mean(axis=1)

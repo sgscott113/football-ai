@@ -22,6 +22,7 @@ This downloads the latest data, retrains on every game before that week, and sav
 
 - Run it after Monday night's stats are published, and again after the final injury reports.
 - Predictions assume the player plays. Players listed as Out or Doubtful are put last, without a rank.
+- `expected_touches` is how many carries and targets we expect, after making the backfield add up.
 - `teammate_touches_out` is the work (carries and targets a game) left behind by teammates who are out. `teammate_touches_back` is work belonging to available teammates who missed some of the team's last 8 games.
 - It stops with an error if stats or snap counts for a finished game aren't published yet.
 - Week 1 can't be predicted until nflverse publishes that season's files.
@@ -45,7 +46,7 @@ Expert rankings are used only here, for scoring. They never reach the model or t
 
 Rules:
 
-- Seasons are set in `config.py`: train 2013-2023, validation 2024, test 2025. Rerun `data_load.py` after changing them.
+- Seasons are set in `config.py`: train 2014-2023, validation 2024, test 2025. Rerun `data_load.py` after changing them.
 - The main metric is MAE in PPR points. "Regulars" average 8+ carries and targets over their recent games.
 - Make every modelling decision on past seasons up to 2024. Only run `python benchmark.py --final-test` once v1 is finished.
 - The model `predict.py` uses by default (`DEFAULT_MODEL`) should be the benchmark's winner.
@@ -55,6 +56,7 @@ Rules:
 - Last 8 games, across seasons: carries, targets, yards, touchdowns, PPR points and share of snaps.
 - Matchup: RB points the opponent has allowed recently, the team's implied score and spread from betting lines, home or away.
 - Availability: teammates' work left behind by absences, work coming back as teammates return or join, weeks missed, games this season, change of team.
+- Workload: expected carries and targets for the player, his rivals and the whole backfield, adjusted so each team adds up.
 
 ## Files
 
@@ -68,6 +70,7 @@ Rules:
 | `model.py`, `dataset.py`, `train.py` | The Transformer, its data format and training |
 | `data_load.py` | Cleans stats, builds game histories, writes the splits |
 | `features.py` | Matchup, betting and availability inputs |
+| `workload.py` | Expected touches that add up across each backfield |
 | `download.py` | Cached nflverse downloads |
 | `config.py` | Paths, season splits and the list of inputs |
 | `metrics.py`, `evaluate_model.py` | Shared metrics and the detailed report |

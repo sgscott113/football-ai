@@ -16,11 +16,11 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 
 from baseline import BASELINES, REFERENCE
-from config import PREDICTIONS_DIR, TRAIN_SEASONS
+from config import FIRST_SEASON, PREDICTIONS_DIR, TRAIN_SEASONS
 from data_load import (
-    POSITION, create_sequences, filter_and_clean, load_raw_data,
+    POSITION, build_rows, filter_and_clean, load_raw_data,
 )
-from features import AVAILABLE_STATUSES, RULED_OUT, add_context, add_snap_share, load_context_sources
+from features import AVAILABLE_STATUSES, RULED_OUT, add_snap_share, load_context_sources
 from tracker import save_predictions
 from train import fit_transformer
 
@@ -94,16 +94,19 @@ def upcoming_sequences(past_games, players, sources, season, week):
     """Training rows, and one row per upcoming player built by the same code"""
     upcoming = players.merge(matchups(sources["schedule"], season, week), on="team")
     upcoming = upcoming.assign(season=season, week=week)
-    placeholders = upcoming.rename(columns={"team": "recent_team", "opponent": "opponent_team"})
-    placeholders = placeholders[[c for c in past_games.columns if c in placeholders.columns]]
 
-    rows = create_sequences(pd.concat([past_games, placeholders], ignore_index=True))
-    rows = add_context(rows, past_games, sources)
+    # Later weeks' rosters and reports mustn't be used when replaying an old week
+    def up_to_week(df):
+        return df[(df["season"] < season) | ((df["season"] == season) & (df["week"] <= week))]
+    sources = {name: up_to_week(df) for name, df in sources.items()}
+
+    rows = build_rows(past_games, sources, upcoming)
     is_upcoming = (rows["season"] == season) & (rows["target_week"] == week)
-    features = rows[is_upcoming].merge(
-        upcoming[["player_id", "venue", "gameday"]], on="player_id", validate="one_to_one"
+    features = rows[is_upcoming].drop(columns="player_name").merge(
+        upcoming[["player_id", "player_name", "venue", "gameday"]], on="player_id", validate="one_to_one"
     )
-    return rows[~is_upcoming], features
+    train_rows = rows[rows["target_points"].notna() & (rows["season"] >= TRAIN_SEASONS[0])]
+    return train_rows, features
 
 
 def predict_week(raw, sources, season, week, model=DEFAULT_MODEL):
@@ -127,6 +130,7 @@ def predict_week(raw, sources, season, week, model=DEFAULT_MODEL):
 
     result = features[["player_id", "player_name", "team", "opponent", "venue", "gameday"]].copy()
     result["predicted_points"] = MODELS[model](train_rows)(features).round(1)
+    result["expected_touches"] = features["expected_touches"].round(1)
     result["teammate_touches_out"] = features["teammate_touches_out"].round(1)
     result["teammate_touches_back"] = features["teammate_touches_back"].round(1)
     result["avg_last_8"] = BASELINES[REFERENCE](train_rows)(features).round(1)
@@ -158,7 +162,7 @@ def main():
     season, week = args.season, args.week
     # A season's last regular games are in January of the next year
     latest_season = season or (today.year if today.month >= 3 else today.year - 1)
-    years = range(min(TRAIN_SEASONS), latest_season + 1)
+    years = range(FIRST_SEASON, latest_season + 1)
     sources = load_context_sources(years)
     schedule = sources["schedule"]
     if season is None:
