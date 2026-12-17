@@ -1,18 +1,16 @@
 """
-Fantasy Football RB Points Prediction - Part 1: Data Acquisition
-This script downloads and preprocesses NFL running back data for fantasy point prediction.
+Download NFL data and build the model inputs for each position.
 """
 
 import numpy as np
 import pandas as pd
 
-from config import DATA_DIR, FIRST_SEASON, SEQUENCE_LENGTH, TEST_SEASON, TRAIN_SEASONS, VAL_SEASON
+from config import DATA_DIR, FIRST_SEASON, POSITIONS, SEQUENCE_LENGTH, TEST_SEASON, TRAIN_SEASONS, VAL_SEASON
 from download import download_season_file
 from features import add_context, add_snap_share, load_context_sources
 
 # Configuration
 YEARS = [FIRST_SEASON, *TRAIN_SEASONS, VAL_SEASON, TEST_SEASON]
-POSITION = 'RB'
 
 # nflverse stat -> name used in the week_minus_N_* feature columns
 SEQUENCE_STATS = {
@@ -62,24 +60,24 @@ def load_raw_data(years=YEARS):
     print(f"Total player-week records: {len(weekly_data)}")
     return weekly_data
 
-def filter_and_clean(weekly_data):
-    """Filter to regular-season RB games and tidy the columns used downstream"""
-    print(f"\nFiltering to regular-season {POSITION} games...")
+def filter_and_clean(weekly_data, position):
+    """Filter to regular-season games at one position and tidy the columns used downstream"""
+    print(f"\nFiltering to regular-season {position} games...")
 
-    keep = (weekly_data['position'] == POSITION) & (weekly_data['season_type'] == 'REG')
-    rb_clean = weekly_data[keep].drop(columns=['position', 'season_type'])
-    rb_clean = rb_clean.rename(columns={'team': 'recent_team'})
+    keep = (weekly_data['position'] == position) & (weekly_data['season_type'] == 'REG')
+    games = weekly_data[keep].drop(columns=['position', 'season_type'])
+    games = games.rename(columns={'team': 'recent_team'})
 
     # Remove rows with missing critical data; a missing stat means none was recorded
-    rb_clean = rb_clean.dropna(subset=['player_id', 'season', 'week'])
-    rb_clean[STAT_COLUMNS] = rb_clean[STAT_COLUMNS].fillna(0)
+    games = games.dropna(subset=['player_id', 'season', 'week'])
+    games[STAT_COLUMNS] = games[STAT_COLUMNS].fillna(0)
 
-    duplicates = rb_clean.duplicated(subset=['player_id', 'season', 'week']).sum()
+    duplicates = games.duplicated(subset=['player_id', 'season', 'week']).sum()
     if duplicates:
         raise ValueError(f"Found {duplicates} duplicate player-week rows")
 
-    print(f"Cleaned data: {len(rb_clean)} RB-week records")
-    return rb_clean
+    print(f"Cleaned data: {len(games)} player-week records")
+    return games
 
 def create_sequences(games, without_stats=None):
     """
@@ -129,11 +127,13 @@ def create_sequences(games, without_stats=None):
     rows = rows.drop(columns=['when', 'game', 'so_far'])
     return pd.concat([rows, pd.DataFrame(columns)], axis=1)
 
-def build_rows(games, sources, upcoming=None):
+def build_rows(games, sources, position, upcoming=None):
     """Every model input for every game, plus rows for upcoming player-weeks"""
-    from workload import add_workload, backs_without_a_game
+    from workload import add_workload, players_without_a_game
 
-    extra = backs_without_a_game(games, sources)
+    rosters = sources["rosters"]
+    sources = {**sources, "rosters": rosters.assign(at_position=rosters["position"] == position)}
+    extra = players_without_a_game(games, sources)
     if upcoming is not None:
         extra = pd.concat([upcoming, extra]).drop_duplicates(['player_id', 'season', 'week'])
     rows = add_context(create_sequences(games, extra), games, sources)
@@ -169,51 +169,30 @@ def get_basic_stats(sequences_df):
     print(f"\nTarget variable (fantasy_points_ppr) statistics:")
     print(sequences_df['target_points'].describe())
     
-    print(f"\nTop 10 RBs by sample count:")
+    print(f"\nTop 10 players by sample count:")
     print(sequences_df['player_name'].value_counts().head(10))
 
 def main():
-    """Main pipeline"""
-    print("="*50)
-    print("FANTASY FOOTBALL RB PREDICTION - DATA PIPELINE")
-    print("="*50)
-    
-    # Step 1: Load data
+    """Download everything, then write each position's train/validation/test files"""
     weekly_data = load_raw_data()
     sources = load_context_sources(YEARS)
-
-    # Step 2: Clean and filter
-    games = add_snap_share(filter_and_clean(weekly_data), sources["snaps"])
-
-    # Step 3: Build the inputs
-    rows = build_rows(games, sources)
-
-    # Step 4: Keep games that were played, in the seasons we train and score on
-    keep = rows['target_points'].notna() & (rows['season'] > FIRST_SEASON)
-    sequences_df = rows[keep].reset_index(drop=True)
-
-    # Step 5: Get statistics
-    get_basic_stats(sequences_df)
-    
-    # Step 6: Create splits
-    train, val, test = create_train_val_test_split(sequences_df)
-    
-    # Step 7: Save to files
-    print(f"\nSaving data to {DATA_DIR}...")
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    sequences_df.to_csv(DATA_DIR / 'rb_sequences_full.csv', index=False)
-    train.to_csv(DATA_DIR / 'rb_train.csv', index=False)
-    val.to_csv(DATA_DIR / 'rb_val.csv', index=False)
-    test.to_csv(DATA_DIR / 'rb_test.csv', index=False)
-    
-    print("\n✓ Data pipeline complete!")
-    print("Files saved:")
-    print("  - rb_sequences_full.csv (all data)")
-    print("  - rb_train.csv (training set)")
-    print("  - rb_val.csv (validation set)")
-    print("  - rb_test.csv (test set)")
-    
-    return sequences_df, train, val, test
+
+    for position in POSITIONS:
+        print("\n" + "=" * 50 + f"\n{position}\n" + "=" * 50)
+        games = add_snap_share(filter_and_clean(weekly_data, position), sources["snaps"])
+        rows = build_rows(games, sources, position)
+
+        # Keep games that were played, in the seasons we train and score on
+        keep = rows['target_points'].notna() & (rows['season'] > FIRST_SEASON)
+        sequences_df = rows[keep].reset_index(drop=True)
+        get_basic_stats(sequences_df)
+
+        splits = create_train_val_test_split(sequences_df)
+        for name, split in zip(["train", "val", "test"], splits):
+            split.to_csv(DATA_DIR / f"{position.lower()}_{name}.csv", index=False)
+
+    print(f"\n✓ Data pipeline complete. Files saved in {DATA_DIR}")
 
 if __name__ == "__main__":
-    sequences_df, train, val, test = main()
+    main()

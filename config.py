@@ -1,12 +1,6 @@
-"""
-Backward-compatible config wrapper.
-Legacy: Direct feature columns for RB (deprecated)
-New: Use position_config.py for multi-position support
-"""
+"""Paths, season splits, positions and model inputs."""
 
 from pathlib import Path
-
-from position_config import get_position_config
 
 # All generated files live under data/ in the repo, wherever scripts are run from
 DATA_DIR = Path(__file__).resolve().parent / "data"
@@ -17,6 +11,15 @@ TRACK_RECORD_DIR = DATA_DIR.parent / "track_record"
 MODEL_PATH = DATA_DIR / "best_model.pth"
 PLAYER_PLOT_DIR = DATA_DIR / "plots" / "players"
 LEAGUE_PLOT_DIR = DATA_DIR / "plots" / "league"
+
+# regular_touches: carries and targets a game that make someone a real lineup option
+# pool: how many players a week are plausible starts, for judging start/sit calls
+# top: list lengths for judging who we'd actually start
+POSITIONS = {
+    "RB": {"regular_touches": 8, "pool": 36, "top": (12, 24)},
+    "WR": {"regular_touches": 5, "pool": 48, "top": (12, 36)},
+    "TE": {"regular_touches": 4, "pool": 18, "top": (6, 12)},
+}
 
 # Season splits. Make every modelling decision on VAL_SEASON; score TEST_SEASON
 # only once v1 is finished, so it stays an honest estimate.
@@ -35,8 +38,15 @@ SEQUENCE_FEATURES = [
     "carries", "rush_yds", "rush_tds", "targets", "rec_yds", "rec_tds", "points", "snap_pct",
 ]
 
+# Who the player is beyond his last few games; see add_profile in features.py
+PROFILE_FEATURES = [
+    "points_last_16", "points_last_32", "points_long_run",
+    "touches_last_16", "touches_last_32", "touches_long_run",
+    "best_stretch", "draft_pick", "years_played", "years_played_squared", "draft_pick_if_young",
+]
+
 # What's known about the upcoming game; see features.py
-GAME_FEATURES = [
+GAME_FEATURES = PROFILE_FEATURES + [
     "opp_points_allowed", "implied_total", "spread", "is_home",
     "teammate_touches_out", "teammate_touches_back", "weeks_missed", "changed_team", "games_this_season",
 ]
@@ -54,16 +64,3 @@ sequence_columns = [
     for feature in SEQUENCE_FEATURES
 ]
 feature_columns = sequence_columns + CONTEXT_FEATURES
-
-# New: Multi-position support (step 1.1)
-def get_config_for_position(position: str):
-    """
-    Get position-specific configuration
-    
-    Args:
-        position: 'QB', 'RB', 'WR', 'TE', or 'DEF'
-        
-    Returns:
-        PositionConfig object with position-specific settings
-    """
-    return get_position_config(position)

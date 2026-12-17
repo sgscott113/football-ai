@@ -1,8 +1,9 @@
 """
-Predict PPR points for every active RB in an upcoming week.
+Predict PPR points for every active RB, WR and TE in an upcoming week.
 
     python predict.py                       # next week with games still to play
     python predict.py --season 2026 --week 15
+    python predict.py --position WR         # just one position
     python predict.py --model ridge         # simpler model, trains instantly
 
 The model is refitted on every game before the chosen week, so past weeks can be
@@ -16,9 +17,9 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 
 from baseline import BASELINES, REFERENCE
-from config import FIRST_SEASON, PREDICTIONS_DIR, TRAIN_SEASONS
+from config import FIRST_SEASON, POSITIONS, PREDICTIONS_DIR, TRAIN_SEASONS
 from data_load import (
-    POSITION, build_rows, filter_and_clean, load_raw_data,
+    build_rows, filter_and_clean, load_raw_data,
 )
 from features import AVAILABLE_STATUSES, RULED_OUT, add_snap_share, load_context_sources
 from tracker import save_predictions
@@ -78,19 +79,19 @@ def rosters_as_of(rosters, season, week):
     return rosters
 
 
-def available_players(rosters, season, week):
-    """RBs on an active roster that week"""
+def available_players(rosters, position, season, week):
+    """Players at a position on an active roster that week"""
     current = rosters[
         (rosters["season"] == season)
         & (rosters["week"] == week)
-        & (rosters["position"] == POSITION)
+        & (rosters["position"] == position)
         & rosters["status"].isin(AVAILABLE_STATUSES)
     ].dropna(subset=["gsis_id"])
     players = current.rename(columns={"gsis_id": "player_id", "full_name": "player_name"})
     return players[["player_id", "player_name", "team"]].drop_duplicates("player_id")
 
 
-def upcoming_sequences(past_games, players, sources, season, week):
+def upcoming_sequences(past_games, players, sources, position, season, week):
     """Training rows, and one row per upcoming player built by the same code"""
     upcoming = players.merge(matchups(sources["schedule"], season, week), on="team")
     upcoming = upcoming.assign(season=season, week=week)
@@ -100,7 +101,7 @@ def upcoming_sequences(past_games, players, sources, season, week):
         return df[(df["season"] < season) | ((df["season"] == season) & (df["week"] <= week))]
     sources = {name: up_to_week(df) for name, df in sources.items()}
 
-    rows = build_rows(past_games, sources, upcoming)
+    rows = build_rows(past_games, sources, position, upcoming)
     is_upcoming = (rows["season"] == season) & (rows["target_week"] == week)
     features = rows[is_upcoming].drop(columns="player_name").merge(
         upcoming[["player_id", "player_name", "venue", "gameday"]], on="player_id", validate="one_to_one"
@@ -109,18 +110,19 @@ def upcoming_sequences(past_games, players, sources, season, week):
     return train_rows, features
 
 
-def predict_week(raw, sources, season, week, model=DEFAULT_MODEL):
+def predict_week(raw, sources, season, week, model=DEFAULT_MODEL, position="RB"):
     """Ranked predictions for one week, using only games played before it"""
     def before(df):
         return df[(df["season"] < season) | ((df["season"] == season) & (df["week"] < week))]
 
     raw, snaps = before(raw), before(sources["snaps"])
     check_stats_are_current(raw, snaps, sources["schedule"], season, week)
-    past_games = add_snap_share(filter_and_clean(raw), snaps)
+    past_games = add_snap_share(filter_and_clean(raw, position), snaps)
     sources = {**sources, "rosters": rosters_as_of(sources["rosters"], season, week)}
 
     train_rows, features = upcoming_sequences(
-        past_games, available_players(sources["rosters"], season, week), sources, season, week
+        past_games, available_players(sources["rosters"], position, season, week),
+        sources, position, season, week,
     )
     injuries = sources["injuries"]
     injuries = injuries[injuries["season"] == season]
@@ -149,11 +151,12 @@ def predict_week(raw, sources, season, week, model=DEFAULT_MODEL):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Predict RB PPR points for an upcoming week")
+    parser = argparse.ArgumentParser(description="Predict PPR points for an upcoming week")
     parser.add_argument("--season", type=int)
     parser.add_argument("--week", type=int)
+    parser.add_argument("--position", choices=POSITIONS, help="default: every position")
     parser.add_argument("--model", choices=MODELS, default=DEFAULT_MODEL)
-    parser.add_argument("--top", type=int, default=30, help="players to print (the CSV has all)")
+    parser.add_argument("--top", type=int, default=30, help="players to print per position (the CSV has all)")
     args = parser.parse_args()
     if (args.season is None) != (args.week is None):
         parser.error("--season and --week must be used together")
@@ -170,15 +173,21 @@ def main():
     print(f"Predicting {season} week {week}")
 
     raw = load_raw_data(years)
-    result = predict_week(raw, sources, season, week, model=args.model)
-
     PREDICTIONS_DIR.mkdir(parents=True, exist_ok=True)
     suffix = "" if args.model == DEFAULT_MODEL else f"_{args.model}"
-    path = PREDICTIONS_DIR / f"rb_{season}_week_{week:02d}{suffix}.csv"
-    result.to_csv(path, index=False)
+    for position in [args.position] if args.position else POSITIONS:
+        result = predict_week(raw, sources, season, week, model=args.model, position=position)
+        path = PREDICTIONS_DIR / f"{position.lower()}_{season}_week_{week:02d}{suffix}.csv"
+        result.to_csv(path, index=False)
 
-    print(f"\nModel: {args.model}, {len(result)} players. Assumes each player plays.\n")
-    print(result.head(args.top).drop(columns="player_id").to_string(index=False))
+        print(f"\n{position}. Model: {args.model}, {len(result)} players. Assumes each player plays.\n")
+        print(result.head(args.top).drop(columns="player_id").to_string(index=False))
+        print(f"\nSaved to {path}")
+        # Only the default model competes, so quick experiments don't enter the record
+        if args.model == DEFAULT_MODEL:
+            saved = save_predictions(result, schedule, position, season, week)
+            print(f"Track record: {f'saved to {saved}' if saved else 'nothing saved, every game has started'}")
+
     injuries = sources["injuries"]
     this_week = (injuries["season"] == season) & (injuries["week"] == week)
     designated = injuries[this_week & injuries["report_status"].notna()]
@@ -188,12 +197,6 @@ def main():
     print(f"\nInjury designations so far: {designated['team'].nunique()} of "
           f"{len(matchups(schedule, season, week))} teams. A blank status doesn't mean healthy "
           "until a team's final report is out.")
-    print(f"\nSaved to {path}")
-
-    # Only the default model competes, so quick experiments don't enter the record
-    if args.model == DEFAULT_MODEL:
-        saved = save_predictions(result, schedule, season, week)
-        print(f"Track record: {'saved to ' + str(saved) if saved else 'nothing saved, every game has started'}")
 
 
 if __name__ == "__main__":

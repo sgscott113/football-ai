@@ -23,7 +23,7 @@ def inputs(week=11):
     rosters = pd.DataFrame(
         [("A", "IND", "ACT"), ("B", "DAL", "ACT"), ("C", "IND", "RES"), ("N", "IND", "ACT")],
         columns=["gsis_id", "team", "status"],
-    ).assign(season=2021, week=week, position="RB", full_name=lambda d: d["gsis_id"])
+    ).assign(season=2021, week=week, position="RB", draft_number=10, years_exp=1, full_name=lambda d: d["gsis_id"])
     injuries = pd.DataFrame(
         {"season": [2021], "week": [week], "gsis_id": ["B"], "team": ["DAL"], "report_status": ["Doubtful"]}
     )

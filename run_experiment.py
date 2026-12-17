@@ -13,8 +13,8 @@ from train import predict_points, train_transformer
 
 
 def main():
-    train_df = load_split("train", TRAIN_SEASONS)
-    val_df = load_split("val", [VAL_SEASON])
+    train_df = load_split("RB", "train", TRAIN_SEASONS)
+    val_df = load_split("RB", "val", [VAL_SEASON])
 
     model = train_transformer(train_df, save_path=MODEL_PATH)
     print(f"Saved model to {MODEL_PATH}")

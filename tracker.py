@@ -15,13 +15,13 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
-from config import TRACK_RECORD_DIR
+from config import POSITIONS, TRACK_RECORD_DIR
 from data_load import filter_and_clean, load_raw_data
 from download import download_file
 from features import TEAM_RENAMES
 
 SAVED_COLUMNS = [
-    "season", "week", "player_id", "player_name", "team", "opponent", "predicted_points",
+    "position", "season", "week", "player_id", "player_name", "team", "opponent", "predicted_points",
     "injury_status", "kickoff", "saved_at",
 ]
 # A disagreement worth noting, in places on the week's list
@@ -39,16 +39,16 @@ def kickoffs(schedule):
     return teams.assign(team=teams["team"].replace(TEAM_RENAMES))
 
 
-def save_predictions(result, schedule, season, week, now=None, folder=TRACK_RECORD_DIR):
+def save_predictions(result, schedule, position, season, week, now=None, folder=TRACK_RECORD_DIR):
     """Save predictions for games that haven't started. Returns the path, or None if none are left"""
     now = now or datetime.now(timezone.utc)
-    rows = result.assign(season=season, week=week, saved_at=now)
+    rows = result.assign(position=position, season=season, week=week, saved_at=now)
     rows = rows.merge(kickoffs(schedule), on=["season", "week", "team"], how="left", validate="many_to_one")
     rows = rows[rows["kickoff"] > now]
     if rows.empty:
         return None
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"{season}_week_{week:02d}_{now:%Y%m%dT%H%M%SZ}.csv"
+    path = folder / f"{season}_week_{week:02d}_{position}_{now:%Y%m%dT%H%M%SZ}.csv"
     rows[SAVED_COLUMNS].to_csv(path, index=False)
     return path
 
@@ -59,8 +59,10 @@ def load_saved(folder=TRACK_RECORD_DIR):
     if not files:
         return pd.DataFrame(columns=SAVED_COLUMNS)
     saved = pd.concat([pd.read_csv(f, parse_dates=["kickoff", "saved_at"]) for f in files])
+    # The first saves were running backs only and didn't record a position
+    saved["position"] = saved["position"].fillna("RB") if "position" in saved else "RB"
     saved = saved[saved["saved_at"] < saved["kickoff"]]
-    return saved.sort_values("saved_at").drop_duplicates(["season", "week", "player_id"], keep="last")
+    return saved.sort_values("saved_at").drop_duplicates(["position", "season", "week", "player_id"], keep="last")
 
 
 def week_is_final(schedule, games, season, week):
@@ -75,18 +77,19 @@ def week_is_final(schedule, games, season, week):
     return {TEAM_RENAMES.get(t, t) for t in teams} <= set(posted)
 
 
-def score_week(week):
+def score_week(week, position):
     """Compare both lists on players the experts ranked who then played"""
     from expert_benchmark import week_scores
 
+    pool, top = POSITIONS[position]["pool"], POSITIONS[position]["top"]
     week = week.copy()
     week["our_rank"] = week["predicted_points"].rank(method="first", ascending=False)
     week["their_rank"] = week["expert_rank"].rank(method="first")
     week["actual_rank"] = week["target_points"].rank(method="first", ascending=False)
-    week["candidate"] = (week["our_rank"] <= 36) | (week["their_rank"] <= 36)
+    week["candidate"] = (week["our_rank"] <= pool) | (week["their_rank"] <= pool)
     scores = {
-        "ours": week_scores(week, week["predicted_points"].to_numpy()),
-        "experts": week_scores(week, -week["expert_rank"].to_numpy()),
+        "ours": week_scores(week, week["predicted_points"].to_numpy(), top),
+        "experts": week_scores(week, -week["expert_rank"].to_numpy(), top),
     }
 
     apart = week[week["candidate"] & ((week["our_rank"] - week["their_rank"]).abs() >= BIG_GAP)].copy()
@@ -98,18 +101,17 @@ def score_week(week):
     return scores, apart
 
 
-def build_record(saved, schedule, raw, rankings):
-    """Score every saved week that's finished. Returns the weekly scores and disagreements"""
+def build_record(saved, schedule, raw, rankings, position):
+    """Score one position's saves for every week that's finished. Returns the weekly scores and disagreements"""
     from expert_benchmark import attach_rankings, team_dates
 
-    actual = filter_and_clean(raw)[["player_id", "season", "week", "fantasy_points_ppr"]]
+    actual = filter_and_clean(raw, position)[["player_id", "season", "week", "fantasy_points_ppr"]]
     actual = actual.rename(columns={"fantasy_points_ppr": "target_points"})
     dates = team_dates(schedule)
 
     records, disagreements = [], []
     for (season, week), rows in saved.groupby(["season", "week"]):
         if not week_is_final(schedule, raw, season, week):
-            print(f"{season} week {week}: not finished, or stats aren't published yet.")
             continue
         played = rows.merge(actual, on=["player_id", "season", "week"])
         error = (played["predicted_points"] - played["target_points"]).abs()
@@ -120,7 +122,7 @@ def build_record(saved, schedule, raw, rankings):
         if len(matched) == 0:
             print(f"{season} week {week}: no expert ranking was captured in time.")
         else:
-            scores, apart = score_week(matched)
+            scores, apart = score_week(matched, position)
             record["compared"] = len(matched)
             for side, values in scores.items():
                 record.update({f"{side}_{name}": value for name, value in values.items()})
@@ -129,15 +131,16 @@ def build_record(saved, schedule, raw, rankings):
     return pd.DataFrame(records), pd.concat(disagreements) if disagreements else pd.DataFrame()
 
 
-def print_record(records, disagreements, show_players):
+def print_record(records, disagreements, position, show_players):
     compared = records.dropna(subset=["compared"]) if "compared" in records else records.iloc[:0]
-    print(f"\nOur average miss: {records['our_avg_miss'].mean():.2f} points over {len(records)} week(s)")
+    print(f"\n{position}. Our average miss: {records['our_avg_miss'].mean():.2f} points over {len(records)} week(s)")
     if compared.empty:
         return
 
+    top = POSITIONS[position]["top"]
     labels = {
-        "start_sit_right": "Start/sit calls right", "top12_points": "Top 12 average points",
-        "top24_points": "Top 24 average points", "rank_corr": "Rank correlation",
+        "start_sit_right": "Start/sit calls right", "elite_points": f"Top {top[0]} average points",
+        "starter_points": f"Top {top[1]} average points", "rank_corr": "Rank correlation",
     }
     table = pd.DataFrame({
         label: {
@@ -172,6 +175,7 @@ def print_record(records, disagreements, show_players):
 def main():
     parser = argparse.ArgumentParser(description="Score saved predictions against the experts")
     parser.add_argument("--week", type=int, help="only this week, listing the biggest disagreements")
+    parser.add_argument("--position", choices=POSITIONS, help="default: every position")
     parser.add_argument("--season", type=int, help="only this season (default: the latest saved)")
     args = parser.parse_args()
 
@@ -191,12 +195,23 @@ def main():
     finished = [
         key for key in saved.groupby(["season", "week"]).groups if week_is_final(schedule, raw, *key)
     ]
-    # The expert archive is a large download, so skip it when there's nothing to score
-    rankings = load_rankings(refresh=True) if finished else None
-    records, disagreements = build_record(saved, schedule, raw, rankings)
-    if records.empty:
+    for season, week in saved.groupby(["season", "week"]).groups:
+        if (season, week) not in finished:
+            print(f"{season} week {week}: not finished, or stats aren't published yet.")
+    if not finished:
         raise SystemExit("Nothing to score yet.")
-    print_record(records, disagreements, show_players=args.week is not None)
+
+    # One download of the expert archive covers every position
+    refresh = True
+    for position in [args.position] if args.position else POSITIONS:
+        ours = saved[saved["position"] == position]
+        if ours.empty:
+            continue
+        rankings = load_rankings(position, refresh=refresh)
+        refresh = False
+        records, disagreements = build_record(ours, schedule, raw, rankings, position)
+        if not records.empty:
+            print_record(records, disagreements, position, show_players=args.week is not None)
 
 
 if __name__ == "__main__":

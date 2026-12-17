@@ -17,10 +17,10 @@ from sklearn.preprocessing import StandardScaler
 
 from baseline import with_gaps_filled
 from config import GAME_FEATURES, sequence_columns
-from features import available_backs, team_games
+from features import listed_players, team_games
 
 TEAM_WINDOWS = [4, 8, 16]
-TEAM_INPUTS = [f"touches_last_{n}" for n in TEAM_WINDOWS] + [
+TEAM_INPUTS = [f"team_touches_last_{n}" for n in TEAM_WINDOWS] + [
     "implied_total", "spread", "is_home", "opp_points_allowed",
 ]
 # Keeps one odd backfield from producing an extreme adjustment
@@ -35,9 +35,9 @@ def scaled_logistic():
     return make_pipeline(StandardScaler(), LogisticRegression(alpha=20, max_iter=500))
 
 
-def backs_without_a_game(games, sources):
+def players_without_a_game(games, sources):
     """Available backs with no stats that week, because they sat out or it hasn't been played"""
-    available = available_backs(sources["injuries"], sources["rosters"])
+    available = listed_players(sources["injuries"], sources["rosters"])
     slate = team_games(sources["schedule"])[["season", "week", "team", "opponent"]]
     available = available.merge(slate, on=["season", "week", "team"])
     played = games[["player_id", "season", "week"]].assign(played=True)
@@ -54,7 +54,7 @@ def team_touch_history(games, schedule_teams):
     teams = teams.sort_values(["team", "season", "week"])
     by_team = teams.groupby("team")["team_touches"]
     for n in TEAM_WINDOWS:
-        teams[f"touches_last_{n}"] = by_team.transform(
+        teams[f"team_touches_last_{n}"] = by_team.transform(
             lambda s: s.shift(1).rolling(n, min_periods=1).mean()
         )
     return teams.rename(columns={"week": "target_week"})
@@ -68,7 +68,7 @@ def add_workload(rows, games, sources):
     totals would give away who turned out to be inactive.
     """
     size, keys = len(rows), ["season", "target_week", "team"]
-    listed = available_backs(sources["injuries"], sources["rosters"]).rename(columns={"week": "target_week"})
+    listed = listed_players(sources["injuries"], sources["rosters"]).rename(columns={"week": "target_week"})
     rows = rows.merge(listed.assign(listed=True), on=["player_id", *keys], how="left")
     rows["listed"] = rows["listed"].notna()
     teams = team_touch_history(games, team_games(sources["schedule"]))
@@ -91,7 +91,7 @@ def add_workload(rows, games, sources):
     # Without an earlier season to learn from, fall back on simple averages
     expected = (rows[recent].sum(axis=1) / rows["games_available"]).astype(float)
     chance = pd.Series(1.0, index=rows.index)
-    team_total = rows["touches_last_8"].fillna(expected.groupby([rows[k] for k in keys]).transform("sum"))
+    team_total = rows["team_touches_last_8"].fillna(expected.groupby([rows[k] for k in keys]).transform("sum"))
 
     for season in sorted(rows["season"].unique()):
         now, before = rows["season"] == season, rows["season"] < season
@@ -115,4 +115,4 @@ def add_workload(rows, games, sources):
     rows["expected_touches"] = expected * scale
     rows["team_touches_expected"] = team_total
     rows["rival_touches_expected"] = rivals
-    return rows.drop(columns=["listed", "touches", "team_touches", *[f"touches_last_{n}" for n in TEAM_WINDOWS]])
+    return rows.drop(columns=["listed", "touches", "team_touches", *[f"team_touches_last_{n}" for n in TEAM_WINDOWS]])

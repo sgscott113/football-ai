@@ -1,12 +1,15 @@
 """
-Compare our predictions with FantasyPros' weekly expert consensus RB rankings.
+Compare our predictions with FantasyPros' weekly expert consensus rankings.
 
-    python expert_benchmark.py
+    python expert_benchmark.py                 # RB
+    python expert_benchmark.py --position WR
 
-Both sides are judged on the same player-games: RBs the experts ranked who then
+Both sides are judged on the same player-games: those the experts ranked who then
 played. Every prediction for a season comes from earlier seasons only. The held-out
 test season isn't used.
 """
+
+import argparse
 
 import numpy as np
 import pandas as pd
@@ -14,24 +17,24 @@ from sklearn.isotonic import IsotonicRegression
 from sklearn.linear_model import LinearRegression
 
 from baseline import BASELINES, REFERENCE
-from config import TRAIN_SEASONS, VAL_SEASON, target_column
+from config import POSITIONS, TRAIN_SEASONS, VAL_SEASON, target_column
 from benchmark import load_split
 from download import download_file, download_url
 from features import TEAM_RENAMES
 from train import fit_transformer
 
 ARCHIVE_URL = "https://github.com/dynastyprocess/data/raw/master/files"
-WEEKLY_PPR_RB_PAGES = ["/nfl/rankings/ppr-rb.php", "ppr-rb"]
 
 FIRST_RANKED_SEASON = 2020
 # The first ranked season is only used to learn how ranks translate into points
 SCORED_SEASONS = range(FIRST_RANKED_SEASON + 1, VAL_SEASON + 1)
 
 
-def load_rankings(refresh=False):
-    """Every archived weekly PPR RB ranking, with nflverse player ids"""
+def load_rankings(position, refresh=False):
+    """Every archived weekly PPR ranking for a position, with nflverse player ids"""
+    page = f"ppr-{position.lower()}"
     ranks = pd.read_parquet(download_url(f"{ARCHIVE_URL}/db_fpecr.parquet", "db_fpecr.parquet", refresh))
-    ranks = ranks[ranks["fp_page"].isin(WEEKLY_PPR_RB_PAGES)]
+    ranks = ranks[ranks["fp_page"].isin([page, f"/nfl/rankings/{page}.php"])]
     ranks = ranks.assign(scrape_date=pd.to_datetime(ranks["scrape_date"]), fp_id=ranks["id"].astype(str))
 
     ids = pd.read_csv(download_url(f"{ARCHIVE_URL}/db_playerids.csv", "db_playerids.csv", refresh), low_memory=False)
@@ -102,7 +105,7 @@ def add_experts_and_blend(ranked):
     return pd.concat(out, ignore_index=True)
 
 
-def week_scores(week, score):
+def week_scores(week, score, top=(12, 24)):
     """How well one week's ordering matched what happened. Higher score = ranked higher"""
     actual = week[target_column].to_numpy()
     order = np.argsort(-score, kind="stable")
@@ -115,18 +118,18 @@ def week_scores(week, score):
     return {
         "rank_corr": pd.Series(score).corr(pd.Series(actual), method="spearman"),
         "start_sit_right": correct[decided].mean(),
-        "top12_points": actual[order[:12]].mean(),
-        "top24_points": actual[order[:24]].mean(),
+        "elite_points": actual[order[:top[0]]].mean(),
+        "starter_points": actual[order[:top[1]]].mean(),
     }
 
 
-def weekly_table(df, methods):
+def weekly_table(df, methods, position):
     """One row per week and method"""
-    rows = []
+    rows, pool, top = [], POSITIONS[position]["pool"], POSITIONS[position]["top"]
     for (season, number), week in df.groupby(["season", "target_week"]):
         week = week.assign(candidate=(
-            (week["expert_rank"].rank(method="first") <= 36)
-            | (week["Transformer"].rank(method="first", ascending=False) <= 36)
+            (week["expert_rank"].rank(method="first") <= pool)
+            | (week["Transformer"].rank(method="first", ascending=False) <= pool)
         ))
         for method in methods:
             # Order experts by their actual rank, which has fewer ties than the points version
@@ -134,7 +137,7 @@ def weekly_table(df, methods):
             error = (week[method] - week[target_column]).abs()
             rows.append({
                 "season": season, "week": number, "method": method,
-                **week_scores(week, score.to_numpy()),
+                **week_scores(week, score.to_numpy(), top),
                 "mae": error.mean(), "mae_candidates": error[week["candidate"]].mean(),
             })
     return pd.DataFrame(rows)
@@ -145,7 +148,7 @@ def compare(weekly, method, other, draws=10000):
     wide = weekly.pivot(index=["season", "week"], columns="method")
     rng = np.random.default_rng(0)
     rows = {}
-    for metric in ["rank_corr", "start_sit_right", "top12_points", "top24_points", "mae", "mae_candidates"]:
+    for metric in ["rank_corr", "start_sit_right", "elite_points", "starter_points", "mae", "mae_candidates"]:
         diff = (wide[metric][method] - wide[metric][other]).to_numpy()
         means = rng.choice(diff, (draws, len(diff))).mean(axis=1)
         low, high = np.percentile(means, [2.5, 97.5])
@@ -153,22 +156,22 @@ def compare(weekly, method, other, draws=10000):
     return pd.DataFrame(rows).T
 
 
-def main():
-    history = pd.concat([load_split("train", TRAIN_SEASONS), load_split("val", [VAL_SEASON])])
+def main(position="RB"):
+    history = pd.concat([load_split(position, "train", TRAIN_SEASONS), load_split(position, "val", [VAL_SEASON])])
     schedule = pd.read_csv(download_file("schedules", "games.csv"), low_memory=False)
 
     rows = add_predictions(history, range(FIRST_RANKED_SEASON, VAL_SEASON + 1))
-    rows = attach_rankings(rows, load_rankings(), team_dates(schedule))
+    rows = attach_rankings(rows, load_rankings(position), team_dates(schedule))
     ranked = rows[rows["expert_rank"].notna()]
     scored = add_experts_and_blend(ranked)
 
     weeks = scored.groupby(["season", "target_week"]).ngroups
     covered = rows[rows["season"].isin(SCORED_SEASONS)]
-    print(f"\n{len(scored)} player-games over {weeks} weeks, {SCORED_SEASONS[0]}-{SCORED_SEASONS[-1]}. "
+    print(f"\n{position}: {len(scored)} player-games over {weeks} weeks, {SCORED_SEASONS[0]}-{SCORED_SEASONS[-1]}. "
           f"{covered['expert_rank'].isna().sum()} more played but weren't ranked by the experts.\n")
 
     methods = ["Experts", "Transformer", "Ridge", REFERENCE, "Blend"]
-    weekly = weekly_table(scored, methods)
+    weekly = weekly_table(scored, methods, position)
     metrics = weekly.columns.drop(["season", "week", "method"])
     print(weekly.groupby("method")[list(metrics)].mean().loc[methods].round(3).to_string())
     print("\nStart/sit calls right, by season\n")
@@ -180,4 +183,6 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description="Compare our models with the expert consensus")
+    parser.add_argument("--position", choices=POSITIONS, default="RB")
+    main(parser.parse_args().position)
