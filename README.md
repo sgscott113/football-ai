@@ -31,6 +31,7 @@ This downloads the latest data, retrains on every game before that week, and sav
     python data_load.py                      # build the train/validation/test files
     python benchmark.py                      # score every model on the validation season
     python benchmark.py --by-week
+    python expert_benchmark.py               # compare with FantasyPros expert rankings, 2021-2024
     python run_experiment.py                 # one Transformer in detail, with plots
 
 Rules:
@@ -53,6 +54,7 @@ Rules:
 | `predict.py` | Weekly predictions |
 | `benchmark.py` | Compares all models on the same games |
 | `baseline.py` | Simple models to beat |
+| `expert_benchmark.py` | Compares us with weekly expert consensus rankings |
 | `model.py`, `dataset.py`, `train.py` | The Transformer, its data format and training |
 | `data_load.py` | Cleans stats, builds game histories, writes the splits |
 | `features.py` | Matchup, betting and availability inputs |
@@ -68,4 +70,4 @@ Rules:
 
 ## Data
 
-All data comes from [nflverse](https://github.com/nflverse/nflverse-data/releases) and is cached in `data/raw/`. Files for a season still in progress are downloaded again on each run. Nothing under `data/` is committed.
+All data comes from [nflverse](https://github.com/nflverse/nflverse-data/releases) and is cached in `data/raw/`. Files for a season still in progress are downloaded again on each run. Nothing under `data/` is committed. Past expert rankings come from the [DynastyProcess](https://github.com/dynastyprocess/data) archive of FantasyPros.
