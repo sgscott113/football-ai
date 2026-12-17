@@ -19,15 +19,12 @@ from config import PREDICTIONS_DIR, TRAIN_SEASONS
 from data_load import (
     POSITION, create_sequences, filter_and_clean, load_raw_data,
 )
-from features import RULED_OUT, add_context, add_snap_share, load_context_sources
+from features import AVAILABLE_STATUSES, RULED_OUT, add_context, add_snap_share, load_context_sources
 from train import fit_transformer
 
 # The default should be whichever model wins in benchmark.py
 MODELS = {"transformer": fit_transformer, "ridge": BASELINES["Ridge regression"]}
 DEFAULT_MODEL = "transformer"
-
-# Inactives are only named on game day, so they count as available beforehand
-AVAILABLE_STATUSES = ["ACT", "INA"]
 
 
 def next_week(schedule, today):
@@ -129,6 +126,7 @@ def predict_week(raw, sources, season, week, model=DEFAULT_MODEL):
     result = features[["player_id", "player_name", "team", "opponent", "venue", "gameday"]].copy()
     result["predicted_points"] = MODELS[model](train_rows)(features).round(1)
     result["teammate_touches_out"] = features["teammate_touches_out"].round(1)
+    result["teammate_touches_back"] = features["teammate_touches_back"].round(1)
     result["avg_last_8"] = BASELINES[REFERENCE](train_rows)(features).round(1)
     result["past_games_used"] = features["games_available"]
     result["last_played"] = result["player_id"].map(dict(zip(last["player_id"], last_played)))

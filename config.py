@@ -34,7 +34,7 @@ SEQUENCE_FEATURES = [
 # What's known about the upcoming game; see features.py
 CONTEXT_FEATURES = [
     "opp_points_allowed", "implied_total", "spread", "is_home",
-    "teammate_touches_out", "weeks_missed", "changed_team", "games_this_season",
+    "teammate_touches_out", "teammate_touches_back", "weeks_missed", "changed_team", "games_this_season",
 ]
 
 # Oldest game first

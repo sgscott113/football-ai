@@ -22,7 +22,7 @@ This downloads the latest data, retrains on every game before that week, and sav
 
 - Run it after Monday night's stats are published, and again after the final injury reports.
 - Predictions assume the player plays. Players listed as Out or Doubtful are put last, without a rank.
-- `teammate_touches_out` is the work (carries and targets a game) left behind by teammates who are out.
+- `teammate_touches_out` is the work (carries and targets a game) left behind by teammates who are out. `teammate_touches_back` is work belonging to available teammates who missed some of the team's last 8 games.
 - It stops with an error if stats or snap counts for a finished game aren't published yet.
 - Week 1 can't be predicted until nflverse publishes that season's files.
 
@@ -45,7 +45,7 @@ Rules:
 
 - Last 8 games, across seasons: carries, targets, yards, touchdowns, PPR points and share of snaps.
 - Matchup: RB points the opponent has allowed recently, the team's implied score and spread from betting lines, home or away.
-- Availability: teammates' work left behind by absences, weeks missed, games this season, change of team.
+- Availability: teammates' work left behind by absences, work coming back as teammates return or join, weeks missed, games this season, change of team.
 
 ## Files
 
