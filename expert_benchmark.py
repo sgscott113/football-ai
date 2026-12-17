@@ -28,13 +28,13 @@ FIRST_RANKED_SEASON = 2020
 SCORED_SEASONS = range(FIRST_RANKED_SEASON + 1, VAL_SEASON + 1)
 
 
-def load_rankings():
+def load_rankings(refresh=False):
     """Every archived weekly PPR RB ranking, with nflverse player ids"""
-    ranks = pd.read_parquet(download_url(f"{ARCHIVE_URL}/db_fpecr.parquet", "db_fpecr.parquet"))
+    ranks = pd.read_parquet(download_url(f"{ARCHIVE_URL}/db_fpecr.parquet", "db_fpecr.parquet", refresh))
     ranks = ranks[ranks["fp_page"].isin(WEEKLY_PPR_RB_PAGES)]
     ranks = ranks.assign(scrape_date=pd.to_datetime(ranks["scrape_date"]), fp_id=ranks["id"].astype(str))
 
-    ids = pd.read_csv(download_url(f"{ARCHIVE_URL}/db_playerids.csv", "db_playerids.csv"), low_memory=False)
+    ids = pd.read_csv(download_url(f"{ARCHIVE_URL}/db_playerids.csv", "db_playerids.csv", refresh), low_memory=False)
     ids = ids.dropna(subset=["fantasypros_id", "gsis_id"])
     ids = ids.assign(fp_id=ids["fantasypros_id"].astype(int).astype(str)).drop_duplicates("fp_id")
     ranks = ranks.merge(ids[["fp_id", "gsis_id"]], on="fp_id", how="left")
@@ -70,7 +70,7 @@ def attach_rankings(rows, rankings, dates):
         ranking = rankings[rankings["scrape_date"] == capture].dropna(subset=["player_id"])
         ranking = ranking.drop_duplicates("player_id")[["player_id", "expert_rank"]]
         matched.append(week[week["gameday"] > capture].merge(ranking, on="player_id", how="left"))
-    return pd.concat(matched, ignore_index=True)
+    return pd.concat(matched, ignore_index=True) if matched else rows.iloc[:0]
 
 
 def add_predictions(history, seasons):

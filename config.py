@@ -12,6 +12,8 @@ from position_config import get_position_config
 DATA_DIR = Path(__file__).resolve().parent / "data"
 RAW_DIR = DATA_DIR / "raw"
 PREDICTIONS_DIR = DATA_DIR / "predictions"
+# Kept in git, unlike data/: saved predictions can't be recreated honestly later
+TRACK_RECORD_DIR = DATA_DIR.parent / "track_record"
 MODEL_PATH = DATA_DIR / "best_model.pth"
 PLAYER_PLOT_DIR = DATA_DIR / "plots" / "players"
 LEAGUE_PLOT_DIR = DATA_DIR / "plots" / "league"

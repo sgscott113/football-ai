@@ -10,7 +10,8 @@ replayed without using later results. Predictions assume the player plays.
 """
 
 import argparse
-from datetime import date
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 
@@ -20,6 +21,7 @@ from data_load import (
     POSITION, create_sequences, filter_and_clean, load_raw_data,
 )
 from features import AVAILABLE_STATUSES, RULED_OUT, add_context, add_snap_share, load_context_sources
+from tracker import save_predictions
 from train import fit_transformer
 
 # The default should be whichever model wins in benchmark.py
@@ -152,7 +154,7 @@ def main():
     if (args.season is None) != (args.week is None):
         parser.error("--season and --week must be used together")
 
-    today = date.today()
+    today = datetime.now(ZoneInfo("America/New_York")).date()  # the schedule uses Eastern dates
     season, week = args.season, args.week
     # A season's last regular games are in January of the next year
     latest_season = season or (today.year if today.month >= 3 else today.year - 1)
@@ -167,7 +169,8 @@ def main():
     result = predict_week(raw, sources, season, week, model=args.model)
 
     PREDICTIONS_DIR.mkdir(parents=True, exist_ok=True)
-    path = PREDICTIONS_DIR / f"rb_{season}_week_{week:02d}.csv"
+    suffix = "" if args.model == DEFAULT_MODEL else f"_{args.model}"
+    path = PREDICTIONS_DIR / f"rb_{season}_week_{week:02d}{suffix}.csv"
     result.to_csv(path, index=False)
 
     print(f"\nModel: {args.model}, {len(result)} players. Assumes each player plays.\n")
@@ -182,6 +185,11 @@ def main():
           f"{len(matchups(schedule, season, week))} teams. A blank status doesn't mean healthy "
           "until a team's final report is out.")
     print(f"\nSaved to {path}")
+
+    # Only the default model competes, so quick experiments don't enter the record
+    if args.model == DEFAULT_MODEL:
+        saved = save_predictions(result, schedule, season, week)
+        print(f"Track record: {'saved to ' + str(saved) if saved else 'nothing saved, every game has started'}")
 
 
 if __name__ == "__main__":
