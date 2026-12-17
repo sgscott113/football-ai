@@ -2,6 +2,7 @@
 Score every model on the same rows with the same metrics.
 
     python benchmark.py                  # validation season, use this for all decisions
+    python benchmark.py --position WR    # RB, WR or TE
     python benchmark.py --by-week        # also break MAE down by week
     python benchmark.py --final-test     # held-out season, only for the finished v1
 """
@@ -12,13 +13,13 @@ import numpy as np
 import pandas as pd
 
 from baseline import BASELINES, REFERENCE
-from config import DATA_DIR, TEST_SEASON, TRAIN_SEASONS, VAL_SEASON, feature_columns, target_column
+from config import DATA_DIR, POSITIONS, TEST_SEASON, TRAIN_SEASONS, VAL_SEASON, feature_columns, target_column
 from metrics import regression_metrics
 from train import predict_points, train_transformer
 
 
-def load_split(name, seasons):
-    path = DATA_DIR / f"rb_{name}.csv"
+def load_split(position, name, seasons):
+    path = DATA_DIR / f"{position.lower()}_{name}.csv"
     if not path.exists():
         raise SystemExit(f"{path} not found. Run: python data_load.py")
     df = pd.read_csv(path)
@@ -27,22 +28,23 @@ def load_split(name, seasons):
     return df
 
 
-def is_regular(df, min_touches=8):
-    """Players averaging 8+ carries and targets in recent games, i.e. real lineup options"""
+def is_regular(df, position):
+    """Players with enough recent carries and targets to be real lineup options"""
     cols = [c for c in feature_columns if c.endswith(("_carries", "_targets"))]
-    return (df[cols].sum(axis=1) / df["games_available"] >= min_touches).to_numpy()
+    return (df[cols].sum(axis=1) / df["games_available"] >= POSITIONS[position]["regular_touches"]).to_numpy()
 
 
 def main():
     parser = argparse.ArgumentParser(description="Score every model on the same rows")
+    parser.add_argument("--position", choices=POSITIONS, default="RB")
     parser.add_argument("--seeds", type=int, default=5, help="Transformer training runs (0 to skip)")
     parser.add_argument("--by-week", action="store_true", help="also show MAE by week")
     parser.add_argument("--final-test", action="store_true", help="score the held-out test season")
     args = parser.parse_args()
 
-    train_df = load_split("train", TRAIN_SEASONS)
-    val_df = load_split("val", [VAL_SEASON])
-    eval_df = load_split("test", [TEST_SEASON]) if args.final_test else val_df
+    train_df = load_split(args.position, "train", TRAIN_SEASONS)
+    val_df = load_split(args.position, "val", [VAL_SEASON])
+    eval_df = load_split(args.position, "test", [TEST_SEASON]) if args.final_test else val_df
     season = TEST_SEASON if args.final_test else VAL_SEASON
 
     predictions = {name: fit(train_df)(eval_df) for name, fit in BASELINES.items()}
@@ -55,7 +57,7 @@ def main():
         predictions[f"Transformer (average of {args.seeds})"] = np.mean(runs, axis=0)
 
     actual = eval_df[target_column]
-    regular = is_regular(eval_df)
+    regular = is_regular(eval_df, args.position)
     full_history = (eval_df["games_available"] == 8).to_numpy()
     rows = {}
     for name, predicted in predictions.items():
@@ -69,7 +71,7 @@ def main():
     table["mae_vs_ref"] = table["mae"] - table.loc[REFERENCE, "mae"]
 
     kind = "FINAL TEST" if args.final_test else "validation"
-    print(f"\nTrained on {min(TRAIN_SEASONS)}-{max(TRAIN_SEASONS)} ({len(train_df)} rows), scored on {season} ({kind}), {len(eval_df)} rows: "
+    print(f"\n{args.position}: trained on {min(TRAIN_SEASONS)}-{max(TRAIN_SEASONS)} ({len(train_df)} rows), scored on {season} ({kind}), {len(eval_df)} rows: "
           f"{regular.sum()} regulars, {(~full_history).sum()} with under 8 past games")
     print(f"Reference: {REFERENCE}. Negative mae_vs_ref beats it.\n")
     print(table.sort_values("mae").round(3).to_string())

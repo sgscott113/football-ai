@@ -32,7 +32,7 @@ def sequences():
         make_games("A", 2022, range(1, 5), 11),   # later season first: order must not matter
         make_games("A", 2021, range(1, 11), 1),
     ])
-    rows = create_sequences(filter_and_clean(raw))
+    rows = create_sequences(filter_and_clean(raw, "RB"))
     return rows.assign(**{name: 1.0 for name in CONTEXT_FEATURES})
 
 
@@ -69,7 +69,7 @@ def test_playoffs_and_other_positions_are_removed():
     raw = make_games("A", 2021, [18, 19], 1)
     raw.loc[1, "season_type"] = "POST"
     other = make_games("Q", 2021, [1], 1).assign(position="QB")
-    clean = filter_and_clean(pd.concat([raw, other]))
+    clean = filter_and_clean(pd.concat([raw, other]), "RB")
     assert clean.week.tolist() == [18]
 
 

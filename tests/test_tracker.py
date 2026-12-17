@@ -30,7 +30,7 @@ def test_kickoffs_are_converted_from_eastern_and_use_current_team_codes():
 
 def test_the_last_save_before_each_kickoff_counts(tmp_path):
     for now, points in [(at(22, 12), [1.0, 1.0]), (at(25, 12), [2.0, 2.0]), (at(26, 18), [3.0, 3.0])]:
-        path = tracker.save_predictions(result(points), SCHEDULE, 2021, 3, now=now, folder=tmp_path)
+        path = tracker.save_predictions(result(points), SCHEDULE, "RB", 2021, 3, now=now, folder=tmp_path)
     assert path is None  # every game had started by the last save
     saved = tracker.load_saved(tmp_path).set_index("player_id").predicted_points
     assert saved.to_dict() == {"p1": 1.0, "p2": 2.0}
@@ -50,7 +50,7 @@ def test_disagreements_go_to_whoever_was_closer():
     week["expert_rank"] = range(1, n + 1)
     week["predicted_points"] = week["target_points"]
     week.loc[0, "predicted_points"] = 0.0  # the top scorer, whom we had last
-    scores, apart = tracker.score_week(week)
+    scores, apart = tracker.score_week(week, "RB")
     assert scores["experts"]["start_sit_right"] == 1.0
     assert scores["ours"]["start_sit_right"] < 1.0
     assert apart["closer"].tolist() == ["experts"]

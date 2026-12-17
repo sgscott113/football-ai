@@ -1,17 +1,16 @@
 """
-Fantasy Football RB Points Prediction - Part 1: Data Acquisition
-This script downloads and preprocesses NFL running back data for fantasy point prediction.
+Download NFL data and build the model inputs for each position.
 """
 
+import numpy as np
 import pandas as pd
 
-from config import DATA_DIR, SEQUENCE_LENGTH, TEST_SEASON, TRAIN_SEASONS, VAL_SEASON
+from config import DATA_DIR, FIRST_SEASON, POSITIONS, SEQUENCE_LENGTH, TEST_SEASON, TRAIN_SEASONS, VAL_SEASON
 from download import download_season_file
 from features import add_context, add_snap_share, load_context_sources
 
 # Configuration
-YEARS = [*TRAIN_SEASONS, VAL_SEASON, TEST_SEASON]
-POSITION = 'RB'
+YEARS = [FIRST_SEASON, *TRAIN_SEASONS, VAL_SEASON, TEST_SEASON]
 
 # nflverse stat -> name used in the week_minus_N_* feature columns
 SEQUENCE_STATS = {
@@ -61,28 +60,31 @@ def load_raw_data(years=YEARS):
     print(f"Total player-week records: {len(weekly_data)}")
     return weekly_data
 
-def filter_and_clean(weekly_data):
-    """Filter to regular-season RB games and tidy the columns used downstream"""
-    print(f"\nFiltering to regular-season {POSITION} games...")
+def filter_and_clean(weekly_data, position):
+    """Filter to regular-season games at one position and tidy the columns used downstream"""
+    print(f"\nFiltering to regular-season {position} games...")
 
-    keep = (weekly_data['position'] == POSITION) & (weekly_data['season_type'] == 'REG')
-    rb_clean = weekly_data[keep].drop(columns=['position', 'season_type'])
-    rb_clean = rb_clean.rename(columns={'team': 'recent_team'})
+    keep = (weekly_data['position'] == position) & (weekly_data['season_type'] == 'REG')
+    games = weekly_data[keep].drop(columns=['position', 'season_type'])
+    games = games.rename(columns={'team': 'recent_team'})
 
     # Remove rows with missing critical data; a missing stat means none was recorded
-    rb_clean = rb_clean.dropna(subset=['player_id', 'season', 'week'])
-    rb_clean[STAT_COLUMNS] = rb_clean[STAT_COLUMNS].fillna(0)
+    games = games.dropna(subset=['player_id', 'season', 'week'])
+    games[STAT_COLUMNS] = games[STAT_COLUMNS].fillna(0)
 
-    duplicates = rb_clean.duplicated(subset=['player_id', 'season', 'week']).sum()
+    duplicates = games.duplicated(subset=['player_id', 'season', 'week']).sum()
     if duplicates:
         raise ValueError(f"Found {duplicates} duplicate player-week rows")
 
-    print(f"Cleaned data: {len(rb_clean)} RB-week records")
-    return rb_clean
+    print(f"Cleaned data: {len(games)} player-week records")
+    return games
 
-def create_sequences(rb_clean):
+def create_sequences(games, without_stats=None):
     """
-    One row per game, with the player's previous SEQUENCE_LENGTH games as features.
+    One row per player and week, with the previous SEQUENCE_LENGTH games as features.
+
+    without_stats adds player-weeks with no game: ones still to come, or where the
+    player sat out. They get a row but never count as history.
 
     History runs across seasons and only looks backwards. When a player has fewer
     earlier games, the oldest slots are left empty (NaN) and games_available says
@@ -90,29 +92,52 @@ def create_sequences(rb_clean):
     """
     print(f"\nCreating sequences of up to {SEQUENCE_LENGTH} games...")
 
-    games = rb_clean.sort_values(['player_id', 'season', 'week']).reset_index(drop=True)
-    by_player = games.groupby('player_id')
+    games = games.sort_values(['player_id', 'season', 'week']).reset_index(drop=True)
+    rows = games[['player_id', 'player_name', 'season', 'week', 'opponent_team', 'recent_team', 'fantasy_points_ppr']]
+    rows = rows.rename(columns={
+        'week': 'target_week', 'opponent_team': 'opponent', 'recent_team': 'team',
+        'fantasy_points_ppr': 'target_points',
+    })
+    if without_stats is not None:
+        extra = without_stats.rename(columns={'week': 'target_week'})
+        rows = pd.concat([rows, extra[[c for c in rows.columns if c in extra.columns]]], ignore_index=True)
 
-    columns = {
-        'player_id': games['player_id'],
-        'player_name': games['player_name'],
-        'season': games['season'],
-        'target_week': games['week'],
-        'opponent': games['opponent_team'],
-        'team': games['recent_team'],
-        'target_points': games['fantasy_points_ppr'],
-        'games_available': by_player.cumcount().clip(upper=SEQUENCE_LENGTH),
-    }
+    # Find each row's latest earlier game, then count back from it
+    played = pd.DataFrame({
+        'player_id': games['player_id'], 'when': games['season'] * 100 + games['week'],
+        'game': games.index, 'so_far': games.groupby('player_id').cumcount() + 1,
+    })
+    rows['when'] = rows['season'] * 100 + rows['target_week']
+    rows = pd.merge_asof(
+        rows.sort_values('when', kind='stable'), played.sort_values('when'),
+        on='when', by='player_id', allow_exact_matches=False,
+    )
+    no_history = rows['game'].isna()
+    rows = rows[~no_history].sort_values(['player_id', 'when']).reset_index(drop=True)
+    latest, so_far = rows['game'].astype(int).to_numpy(), rows['so_far'].astype(int)
+
+    columns = {'games_available': so_far.clip(upper=SEQUENCE_LENGTH)}
     for k in range(SEQUENCE_LENGTH, 0, -1):
+        position = (latest - (k - 1)).clip(min=0)
         for stat, short_name in SEQUENCE_STATS.items():
-            columns[f'week_minus_{k}_{short_name}'] = by_player[stat].shift(k)
+            values = games[stat].to_numpy()[position]
+            columns[f'week_minus_{k}_{short_name}'] = np.where(so_far >= k, values, np.nan)
 
-    sequences_df = pd.DataFrame(columns)
-    has_history = sequences_df['games_available'] > 0
-    print(f"Created {has_history.sum()} samples "
-          f"({(~has_history).sum()} first career games in the data have no history)")
+    print(f"Created {len(rows)} samples ({no_history.sum()} rows had no earlier game)")
+    rows = rows.drop(columns=['when', 'game', 'so_far'])
+    return pd.concat([rows, pd.DataFrame(columns)], axis=1)
 
-    return sequences_df[has_history].reset_index(drop=True)
+def build_rows(games, sources, position, upcoming=None):
+    """Every model input for every game, plus rows for upcoming player-weeks"""
+    from workload import add_workload, players_without_a_game
+
+    rosters = sources["rosters"]
+    sources = {**sources, "rosters": rosters.assign(at_position=rosters["position"] == position)}
+    extra = players_without_a_game(games, sources)
+    if upcoming is not None:
+        extra = pd.concat([upcoming, extra]).drop_duplicates(['player_id', 'season', 'week'])
+    rows = add_context(create_sequences(games, extra), games, sources)
+    return add_workload(rows, games, sources)
 
 def create_train_val_test_split(sequences_df):
     """
@@ -144,50 +169,30 @@ def get_basic_stats(sequences_df):
     print(f"\nTarget variable (fantasy_points_ppr) statistics:")
     print(sequences_df['target_points'].describe())
     
-    print(f"\nTop 10 RBs by sample count:")
+    print(f"\nTop 10 players by sample count:")
     print(sequences_df['player_name'].value_counts().head(10))
 
 def main():
-    """Main pipeline"""
-    print("="*50)
-    print("FANTASY FOOTBALL RB PREDICTION - DATA PIPELINE")
-    print("="*50)
-    
-    # Step 1: Load data
+    """Download everything, then write each position's train/validation/test files"""
     weekly_data = load_raw_data()
     sources = load_context_sources(YEARS)
-
-    # Step 2: Clean and filter
-    games = add_snap_share(filter_and_clean(weekly_data), sources["snaps"])
-
-    # Step 3: Create sequences
-    sequences_df = create_sequences(games)
-
-    # Step 4: Add matchup, betting and availability context
-    sequences_df = add_context(sequences_df, games, sources)
-
-    # Step 5: Get statistics
-    get_basic_stats(sequences_df)
-    
-    # Step 6: Create splits
-    train, val, test = create_train_val_test_split(sequences_df)
-    
-    # Step 7: Save to files
-    print(f"\nSaving data to {DATA_DIR}...")
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    sequences_df.to_csv(DATA_DIR / 'rb_sequences_full.csv', index=False)
-    train.to_csv(DATA_DIR / 'rb_train.csv', index=False)
-    val.to_csv(DATA_DIR / 'rb_val.csv', index=False)
-    test.to_csv(DATA_DIR / 'rb_test.csv', index=False)
-    
-    print("\n✓ Data pipeline complete!")
-    print("Files saved:")
-    print("  - rb_sequences_full.csv (all data)")
-    print("  - rb_train.csv (training set)")
-    print("  - rb_val.csv (validation set)")
-    print("  - rb_test.csv (test set)")
-    
-    return sequences_df, train, val, test
+
+    for position in POSITIONS:
+        print("\n" + "=" * 50 + f"\n{position}\n" + "=" * 50)
+        games = add_snap_share(filter_and_clean(weekly_data, position), sources["snaps"])
+        rows = build_rows(games, sources, position)
+
+        # Keep games that were played, in the seasons we train and score on
+        keep = rows['target_points'].notna() & (rows['season'] > FIRST_SEASON)
+        sequences_df = rows[keep].reset_index(drop=True)
+        get_basic_stats(sequences_df)
+
+        splits = create_train_val_test_split(sequences_df)
+        for name, split in zip(["train", "val", "test"], splits):
+            split.to_csv(DATA_DIR / f"{position.lower()}_{name}.csv", index=False)
+
+    print(f"\n✓ Data pipeline complete. Files saved in {DATA_DIR}")
 
 if __name__ == "__main__":
-    sequences_df, train, val, test = main()
+    main()
