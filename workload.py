@@ -28,6 +28,12 @@ TEAM_INPUTS = [f"team_touches_last_{n}" for n in TEAM_WINDOWS] + [
 ]
 # Keeps one odd backfield from producing an extreme adjustment
 SCALE_LIMITS = (0.4, 2.5)
+# A quarterback starts if he takes at least this share of his team's dropbacks and carries
+STARTER_SHARE = 0.5
+START_INPUTS = [
+    "share_last_game", "share_last_3", "weeks_missed", "games_this_season", "questionable",
+    "draft_pick", "points_last_16", "solo_touches",
+]
 
 
 def scaled_ridge():
@@ -63,12 +69,38 @@ def team_touch_history(games, schedule_teams):
     return teams.rename(columns={"week": "target_week"})
 
 
-def add_workload(rows, games, sources):
+def recent_shares(rows, games, schedule_teams):
+    """
+    Each row's share of his team's touches in its previous game and its previous 3.
+
+    Games he missed count as 0. Returns (share in this game, last game, average of last 3).
+    """
+    keys = ["season", "week", "team"]
+    played = games.rename(columns={"recent_team": "team"}).assign(touches=touches_of(games))
+    played["share"] = played["touches"] / played.groupby(keys)["touches"].transform("sum")
+    order = schedule_teams[keys].sort_values(["team", "season", "week"])
+    order["game"] = order.groupby("team").cumcount()
+    played = played.merge(order, on=keys)[["player_id", "team", "game", "share"]]
+
+    now = rows[["player_id", "season", "target_week", "team"]].rename(columns={"target_week": "week"})
+    now = now.merge(order, on=keys, how="left")
+
+    def share(back):
+        ago = now.assign(game=now["game"] - back)[["player_id", "team", "game"]]
+        return ago.merge(played, on=["player_id", "team", "game"], how="left")["share"].fillna(0).to_numpy()
+
+    return share(0), share(1), (share(1) + share(2) + share(3)) / 3
+
+
+def add_workload(rows, games, sources, position="RB"):
     """
     Add every WORKLOAD_FEATURES column.
 
-    rows must hold every available back, not only those who played. Otherwise the
+    rows must hold every available player, not only those who played. Otherwise the
     totals would give away who turned out to be inactive.
+
+    Each player's share of his team's work is weighted by his chance of playing, or for
+    quarterbacks his chance of starting, since a backup who only kneels still plays.
     """
     size, keys = len(rows), ["season", "target_week", "team"]
     listed = listed_players(sources["injuries"], sources["rosters"]).rename(columns={"week": "target_week"})
@@ -88,6 +120,11 @@ def add_workload(rows, games, sources):
     inputs = with_gaps_filled(rows, sequence_columns_in(rows) + GAME_FEATURES)
     availability = inputs.assign(questionable=rows["questionable"], games_available=rows["games_available"])
     played = rows["touches"].notna()
+    if position == "QB":
+        share_now, rows["share_last_game"], rows["share_last_3"] = recent_shares(
+            rows, games, team_games(sources["schedule"])
+        )
+        started = pd.Series(share_now >= STARTER_SHARE, index=rows.index)
     team_rows = rows[played].drop_duplicates(keys).dropna(subset=TEAM_INPUTS)
 
     recent = [c for c in sequence_columns_in(rows) if c.endswith(TOUCH_COLUMN_ENDINGS)]
@@ -103,7 +140,10 @@ def add_workload(rows, games, sources):
         fit = before & played
         expected[now] = scaled_ridge().fit(inputs[fit], rows.loc[fit, "touches"]).predict(inputs[now])
         fit = before & rows["listed"]
-        if played[fit].nunique() == 2:
+        if position == "QB" and started[fit].nunique() == 2:
+            start = rows.assign(solo_touches=expected)[START_INPUTS]
+            chance[now] = scaled_logistic().fit(start[fit], started[fit]).predict_proba(start[now])[:, 1]
+        elif position != "QB" and played[fit].nunique() == 2:
             chance[now] = scaled_logistic().fit(availability[fit], played[fit]).predict_proba(availability[now])[:, 1]
         past = team_rows[team_rows["season"] < season]
         team_total[now] = scaled_ridge().fit(past[TEAM_INPUTS], past["team_touches"]).predict(
@@ -111,11 +151,17 @@ def add_workload(rows, games, sources):
         )
 
     expected = expected.clip(lower=0.2)
-    share = expected * chance.where(rows["listed"], 0.0)
+    chance = chance.where(rows["listed"], 0.0)
+    if position == "QB":
+        # One quarterback starts, so a team's chances add up to 1
+        chance = (chance / chance.groupby([rows[k] for k in keys]).transform("sum")).fillna(0.0)
+        rows["start_chance"] = chance
+    share = expected * chance
     rivals = share.groupby([rows[k] for k in keys]).transform("sum") - share
     scale = (team_total / (expected + rivals)).clip(*SCALE_LIMITS)
     rows["solo_touches"] = expected
     rows["expected_touches"] = expected * scale
     rows["team_touches_expected"] = team_total
     rows["rival_touches_expected"] = rivals
-    return rows.drop(columns=["listed", "touches", "team_touches", *[f"team_touches_last_{n}" for n in TEAM_WINDOWS]])
+    extra = ["share_last_game", "share_last_3"] if position == "QB" else []
+    return rows.drop(columns=["listed", "touches", "team_touches", *extra, *[f"team_touches_last_{n}" for n in TEAM_WINDOWS]])
