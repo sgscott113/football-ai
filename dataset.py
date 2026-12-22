@@ -3,7 +3,7 @@ import pandas as pd
 import torch
 from torch.utils.data import Dataset
 
-from config import CONTEXT_FEATURES, SEQUENCE_FEATURES, SEQUENCE_LENGTH, sequence_columns, target_column
+from config import CONTEXT_FEATURES, SEQUENCE_LENGTH, sequence_columns_in, sequence_features_in, target_column
 
 
 class RBSequenceDataset(Dataset):
@@ -16,8 +16,8 @@ class RBSequenceDataset(Dataset):
     """
 
     def __init__(self, df: pd.DataFrame):
-        seq = df[sequence_columns].to_numpy(dtype=np.float32)
-        seq = seq.reshape(len(df), SEQUENCE_LENGTH, len(SEQUENCE_FEATURES))
+        seq = df[sequence_columns_in(df)].to_numpy(dtype=np.float32)
+        seq = seq.reshape(len(df), SEQUENCE_LENGTH, len(sequence_features_in(df)))
         mask = ~np.isnan(seq).any(axis=2)
         if not mask.any(axis=1).all():
             raise ValueError("Every row needs at least one previous game")

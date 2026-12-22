@@ -6,7 +6,7 @@ import pytest
 import torch
 
 from baseline import BASELINES
-from config import CONTEXT_FEATURES, SEQUENCE_FEATURES, feature_columns
+from config import CONTEXT_FEATURES, QB_SEQUENCE_FEATURES, SEQUENCE_FEATURES, feature_columns, sequence_features_in
 from data_load import SEQUENCE_STATS, create_sequences, filter_and_clean
 from dataset import RBSequenceDataset
 from model import RBTransformerModel
@@ -95,3 +95,16 @@ def test_baselines_handle_short_history(sequences):
     last8 = BASELINES["Average of last 8"](sequences)(sequences)
     i = sequences.index.get_loc(row(sequences, "A", 2021, 3).name)
     assert last8[i] == 1.5
+
+
+def test_quarterbacks_get_passing_history_and_count_dropbacks():
+    raw = pd.concat([make_games("Q", 2021, range(1, 6), 10).assign(position="QB")])
+    games = filter_and_clean(raw, "QB")
+    # One attempt, one sack and one carry a game
+    assert games.touches.tolist() == [3.0] * 5
+    rows = create_sequences(games, position="QB").assign(**{name: 1.0 for name in CONTEXT_FEATURES})
+    assert "week_minus_1_pass_yds" in rows and "week_minus_1_targets" not in rows
+    assert sequence_features_in(rows) == QB_SEQUENCE_FEATURES
+    assert RBSequenceDataset(rows)[:]["seq_feats"].shape == (4, 8, len(QB_SEQUENCE_FEATURES))
+    for fit in BASELINES.values():
+        assert np.isfinite(fit(rows)(rows)).all()

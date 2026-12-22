@@ -32,7 +32,8 @@ SCORED_SEASONS = range(FIRST_RANKED_SEASON + 1, VAL_SEASON + 1)
 
 def load_rankings(position, refresh=False):
     """Every archived weekly PPR ranking for a position, with nflverse player ids"""
-    page = f"ppr-{position.lower()}"
+    # Quarterbacks score the same either way, so their page has no PPR version
+    page = "qb" if position == "QB" else f"ppr-{position.lower()}"
     ranks = pd.read_parquet(download_url(f"{ARCHIVE_URL}/db_fpecr.parquet", "db_fpecr.parquet", refresh))
     ranks = ranks[ranks["fp_page"].isin([page, f"/nfl/rankings/{page}.php"])]
     ranks = ranks.assign(scrape_date=pd.to_datetime(ranks["scrape_date"]), fp_id=ranks["id"].astype(str))

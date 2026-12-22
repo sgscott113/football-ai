@@ -1,6 +1,6 @@
 # Fantasy Football Points Predictor
 
-Predicts weekly PPR points for NFL running backs, wide receivers and tight ends. Each position has its own small Transformer, which reads a player's last 8 games, his longer history and the upcoming matchup. It has to beat simpler models on past seasons to stay in use.
+Predicts weekly PPR points for NFL quarterbacks, running backs, wide receivers and tight ends. Each position has its own small Transformer, which reads a player's last 8 games, his longer history and the upcoming matchup. It has to beat simpler models on past seasons to stay in use. Scoring is full PPR, with 4 points per passing touchdown, 1 per 25 passing yards and −2 per interception.
 
 ## Setup
 
@@ -19,11 +19,12 @@ On Linux the default torch wheel includes CUDA support. If it doesn't match your
     python predict.py --season 2026 --week 15
     python predict.py --model ridge          # simpler model, trains instantly
 
-This downloads the latest data, retrains on every game before that week, and saves a ranked list per position to `data/predictions/`. All three positions take about 3 minutes on a GPU.
+This downloads the latest data, retrains on every game before that week, and saves a ranked list per position to `data/predictions/`. All four positions take about 4 minutes on a GPU.
 
 - Run it after Monday night's stats are published, and again after the final injury reports.
 - Predictions assume the player plays. Players listed as Out or Doubtful are put last, without a rank.
-- `expected_touches` is how many carries and targets we expect, after making each team's players at that position add up.
+- `expected_touches` is how many carries and targets we expect, after making each team's players at that position add up. For quarterbacks it counts dropbacks (pass attempts and sacks) and carries.
+- A quarterback's projection blends the chance that he starts. When no quarterback on a team is expected to get 60% of its dropbacks, the output lists that team as having an unclear starter. Check the news there: the starter will likely score more than projected and the backup less.
 - `teammate_touches_out` is the work (carries and targets a game) left behind by teammates who are out. `teammate_touches_back` is work belonging to available teammates who missed some of the team's last 8 games.
 - It stops with an error if stats or snap counts for a finished game aren't published yet.
 - Week 1 can't be predicted until nflverse publishes that season's files.
@@ -41,7 +42,7 @@ Expert rankings are used only here, for scoring. They never reach the model or t
 
     python data_load.py                      # build the train/validation/test files
     python benchmark.py                      # score every model on the validation season (RB)
-    python benchmark.py --position WR        # or TE; expert_benchmark.py takes this too
+    python benchmark.py --position WR        # or TE or QB; expert_benchmark.py takes this too
     python benchmark.py --by-week
     python expert_benchmark.py               # compare with FantasyPros expert rankings, 2021-2024
     python run_experiment.py                 # one RB Transformer in detail, with plots
@@ -49,17 +50,17 @@ Expert rankings are used only here, for scoring. They never reach the model or t
 Rules:
 
 - Seasons are set in `config.py`: train 2014-2023, validation 2024, test 2025. Rerun `data_load.py` after changing them.
-- The main metric is MAE in PPR points. "Regulars" average 8+ carries and targets over their recent games (5+ for WR, 4+ for TE).
+- The main metric is MAE in PPR points. "Regulars" average 8+ carries and targets over their recent games (5+ for WR, 4+ for TE, 20+ dropbacks and carries for QB).
 - Make every modelling decision on past seasons up to 2024. Only run `python benchmark.py --final-test` once v1 is finished.
 - The model `predict.py` uses by default (`DEFAULT_MODEL`) should be the benchmark's winner.
 
 ## Model inputs
 
-- Last 8 games, across seasons: carries, targets, yards, touchdowns, PPR points and share of snaps.
+- Last 8 games, across seasons: carries, targets, yards, touchdowns, PPR points and share of snaps. Quarterbacks have pass attempts, passing yards and touchdowns, interceptions and sacks in place of the receiving stats.
 - Longer history: average points and touches over the last 16 and 32 games and the long run, best stretch, draft position and years played.
 - Matchup: points the opponent has allowed to the position recently, the team's implied score and spread from betting lines, home or away.
 - Availability: teammates' work left behind by absences, work coming back as teammates return or join, weeks missed, games this season, change of team.
-- Workload: expected carries and targets for the player, his rivals and the team's whole position group, adjusted so each group adds up.
+- Workload: expected touches for the player, his rivals and the team's whole position group, adjusted so each group adds up.
 
 ## Files
 

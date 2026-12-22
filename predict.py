@@ -1,5 +1,5 @@
 """
-Predict PPR points for every active RB, WR and TE in an upcoming week.
+Predict PPR points for every active RB, WR, TE and QB in an upcoming week.
 
     python predict.py                       # next week with games still to play
     python predict.py --season 2026 --week 15
@@ -28,6 +28,10 @@ from train import fit_transformer
 # The default should be whichever model wins in benchmark.py
 MODELS = {"transformer": fit_transformer, "ridge": BASELINES["Ridge regression"]}
 DEFAULT_MODEL = "transformer"
+# A quarterback expected to get less than this share of his team's dropbacks and carries
+# may not be the starter, so his projection is a blend of starting and sitting. In
+# 2016-2024, below 60% about 1 in 5 didn't play the whole game; above 65%, 1 in 15.
+CLEAR_STARTER_SHARE = 0.6
 
 
 def next_week(schedule, today):
@@ -150,6 +154,19 @@ def predict_week(raw, sources, season, week, model=DEFAULT_MODEL, position="RB")
     return result.drop(columns="_out").reset_index(drop=True)
 
 
+def unclear_starters(result):
+    """Teams whose likeliest starting quarterback isn't clearly ahead, e.g. 'NE: T.DeVito 56%, D.Maye 44%'"""
+    playing = result[result["rank"].notna()]
+    share = playing["expected_touches"] / playing.groupby("team")["expected_touches"].transform("sum")
+    playing = playing.assign(share=share).sort_values("share", ascending=False)
+    notes = []
+    for team, group in playing.groupby("team", sort=True):
+        if group["share"].iloc[0] < CLEAR_STARTER_SHARE:
+            names = [f"{r.player_name} {r.share:.0%}" for r in group.head(2).itertuples()]
+            notes.append(f"{team}: {', '.join(names)}")
+    return notes
+
+
 def main():
     parser = argparse.ArgumentParser(description="Predict PPR points for an upcoming week")
     parser.add_argument("--season", type=int)
@@ -182,6 +199,9 @@ def main():
 
         print(f"\n{position}. Model: {args.model}, {len(result)} players. Assumes each player plays.\n")
         print(result.head(args.top).drop(columns="player_id").to_string(index=False))
+        if position == "QB" and (notes := unclear_starters(result)):
+            print("\nStarter unclear, so these projections are a blend of starting and not. Check the news:")
+            print("\n".join(f"  {note}" for note in notes))
         print(f"\nSaved to {path}")
         # Only the default model competes, so quick experiments don't enter the record
         if args.model == DEFAULT_MODEL:

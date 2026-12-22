@@ -25,6 +25,11 @@ DEFENSE_GAMES = 8
 TEAM_GAMES = 8
 
 
+def touches_of(games):
+    """Each game's touches: carries and targets, or for quarterbacks dropbacks and carries"""
+    return games["touches"] if "touches" in games else games["carries"] + games["targets"]
+
+
 def load_context_sources(years):
     """Schedule, injuries, rosters and snap counts for the given seasons"""
     def seasons(release, prefix):
@@ -102,7 +107,7 @@ def absent_touches(games, injuries, rosters):
     absent = absent.dropna().drop_duplicates().rename(columns={"gsis_id": "player_id"})
 
     form = games.sort_values(["player_id", "season", "week"])
-    form = form.assign(touches=form["carries"] + form["targets"])
+    form = form.assign(touches=touches_of(form))
     form["touches"] = form.groupby("player_id")["touches"].transform(
         lambda s: s.rolling(8, min_periods=1).mean()
     )
@@ -160,7 +165,7 @@ def added_touches(games, injuries, rosters, schedule_teams):
 
     # His average touches, if he has played since the start of last season
     form = games.assign(
-        when=games["season"] * 100 + games["week"], touches=games["carries"] + games["targets"]
+        when=games["season"] * 100 + games["week"], touches=touches_of(games)
     ).sort_values("when")
     form["touches"] = form.groupby("player_id")["touches"].transform(
         lambda s: s.rolling(8, min_periods=1).mean()
@@ -194,7 +199,7 @@ def add_profile(rows, games, sources):
     history = games.sort_values(["player_id", "season", "week"])
     history = history.assign(
         when=history["season"] * 100 + history["week"],
-        points=history["fantasy_points_ppr"], touches=history["carries"] + history["targets"],
+        points=history["fantasy_points_ppr"], touches=touches_of(history),
     )
     by_player = history.groupby("player_id")
     for stat in ["points", "touches"]:

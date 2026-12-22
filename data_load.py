@@ -5,7 +5,9 @@ Download NFL data and build the model inputs for each position.
 import numpy as np
 import pandas as pd
 
-from config import DATA_DIR, FIRST_SEASON, POSITIONS, SEQUENCE_LENGTH, TEST_SEASON, TRAIN_SEASONS, VAL_SEASON
+from config import (
+    DATA_DIR, FIRST_SEASON, POSITIONS, SEQUENCE_LENGTH, TEST_SEASON, TRAIN_SEASONS, VAL_SEASON, sequence_features,
+)
 from download import download_season_file
 from features import add_context, add_snap_share, load_context_sources
 
@@ -22,18 +24,21 @@ SEQUENCE_STATS = {
     'receiving_tds': 'rec_tds',
     'fantasy_points_ppr': 'points',
     'offense_pct': 'snap_pct',
+    'attempts': 'attempts',
+    'passing_yards': 'pass_yds',
+    'passing_tds': 'pass_tds',
+    'passing_interceptions': 'ints',
+    'sacks_suffered': 'sacks',
 }
 
 REQUIRED_COLUMNS = [
     'player_id', 'player_name', 'position', 'season', 'season_type', 'week', 'opponent_team', 'team',
     'carries', 'rushing_yards', 'rushing_tds', 'receptions', 'targets',
     'receiving_yards', 'receiving_tds', 'fantasy_points_ppr',
+    'attempts', 'passing_yards', 'passing_tds', 'passing_interceptions', 'sacks_suffered',
 ]
 
-STAT_COLUMNS = [
-    'carries', 'rushing_yards', 'rushing_tds', 'receptions', 'targets',
-    'receiving_yards', 'receiving_tds', 'fantasy_points_ppr',
-]
+STAT_COLUMNS = REQUIRED_COLUMNS[REQUIRED_COLUMNS.index('carries'):]
 
 def load_raw_data(years=YEARS):
     """
@@ -70,7 +75,13 @@ def filter_and_clean(weekly_data, position):
 
     # Remove rows with missing critical data; a missing stat means none was recorded
     games = games.dropna(subset=['player_id', 'season', 'week'])
-    games[STAT_COLUMNS] = games[STAT_COLUMNS].fillna(0)
+    present = [c for c in STAT_COLUMNS if c in games]
+    games[present] = games[present].fillna(0)
+    # A quarterback's work is his dropbacks and carries; everyone else's, carries and targets
+    if position == 'QB':
+        games['touches'] = games['attempts'] + games['sacks_suffered'] + games['carries']
+    else:
+        games['touches'] = games['carries'] + games['targets']
 
     duplicates = games.duplicated(subset=['player_id', 'season', 'week']).sum()
     if duplicates:
@@ -79,7 +90,7 @@ def filter_and_clean(weekly_data, position):
     print(f"Cleaned data: {len(games)} player-week records")
     return games
 
-def create_sequences(games, without_stats=None):
+def create_sequences(games, without_stats=None, position='RB'):
     """
     One row per player and week, with the previous SEQUENCE_LENGTH games as features.
 
@@ -116,11 +127,12 @@ def create_sequences(games, without_stats=None):
     rows = rows[~no_history].sort_values(['player_id', 'when']).reset_index(drop=True)
     latest, so_far = rows['game'].astype(int).to_numpy(), rows['so_far'].astype(int)
 
+    stats = {stat: name for stat, name in SEQUENCE_STATS.items() if name in sequence_features(position)}
     columns = {'games_available': so_far.clip(upper=SEQUENCE_LENGTH)}
     for k in range(SEQUENCE_LENGTH, 0, -1):
-        position = (latest - (k - 1)).clip(min=0)
-        for stat, short_name in SEQUENCE_STATS.items():
-            values = games[stat].to_numpy()[position]
+        game = (latest - (k - 1)).clip(min=0)
+        for stat, short_name in stats.items():
+            values = games[stat].to_numpy()[game]
             columns[f'week_minus_{k}_{short_name}'] = np.where(so_far >= k, values, np.nan)
 
     print(f"Created {len(rows)} samples ({no_history.sum()} rows had no earlier game)")
@@ -136,7 +148,7 @@ def build_rows(games, sources, position, upcoming=None):
     extra = players_without_a_game(games, sources)
     if upcoming is not None:
         extra = pd.concat([upcoming, extra]).drop_duplicates(['player_id', 'season', 'week'])
-    rows = add_context(create_sequences(games, extra), games, sources)
+    rows = add_context(create_sequences(games, extra, position), games, sources)
     return add_workload(rows, games, sources)
 
 def create_train_val_test_split(sequences_df):
