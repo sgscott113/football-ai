@@ -5,7 +5,7 @@ import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
 
-from config import CONTEXT_FEATURES, MODEL_PATH, SEQUENCE_FEATURES, target_column
+from config import CONTEXT_FEATURES, MODEL_PATH, sequence_features_in, target_column
 from dataset import RBSequenceDataset
 from metrics import regression_metrics
 from model import RBTransformerModel
@@ -56,7 +56,7 @@ def train_transformer(
 
     # Fix weight initialisation, batch order and dropout
     torch.manual_seed(seed)
-    model = RBTransformerModel(len(SEQUENCE_FEATURES), len(CONTEXT_FEATURES), **model_options)
+    model = RBTransformerModel(len(sequence_features_in(fit_df)), len(CONTEXT_FEATURES), **model_options)
     model.fit_scaling(fit_data)
     model.to(device)
 

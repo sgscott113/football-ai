@@ -105,3 +105,13 @@ def test_points_allowed_uses_only_earlier_games():
     assert pd.isna(allowed[1])
     assert allowed[3] == 1.5
     assert allowed[11] == 6.5  # weeks 3-10
+
+
+def test_unclear_starters_lists_teams_without_a_clear_quarterback():
+    result = pd.DataFrame({
+        "rank": [1, 2, 3, 4, pd.NA],
+        "player_name": ["A", "B", "C", "D", "E"],
+        "team": ["NE", "NE", "BUF", "BUF", "BUF"],
+        "expected_touches": [15.0, 13.0, 38.0, 2.0, 30.0],  # E is ruled out, so he doesn't count
+    })
+    assert predict.unclear_starters(result) == ["NE: A 54%, B 46%"]

@@ -10,7 +10,7 @@ from sklearn.linear_model import LinearRegression, RidgeCV
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
-from config import SEQUENCE_FEATURES, feature_columns, sequence_columns, target_column
+from config import columns_for, feature_columns_in, sequence_columns, sequence_features_in, target_column
 
 # Oldest to newest
 POINTS_COLUMNS = [c for c in sequence_columns if c.endswith("_points")]
@@ -27,11 +27,11 @@ def recent_average(games):
     return fit
 
 
-def with_gaps_filled(df, columns=feature_columns):
+def with_gaps_filled(df, columns=None):
     """Features with games a player doesn't have yet set to their average so far"""
-    features = df[columns].copy()
-    for stat in SEQUENCE_FEATURES:
-        cols = [c for c in sequence_columns if c.split("_", 3)[3] == stat]
+    features = df[columns if columns is not None else feature_columns_in(df)].copy()
+    for stat in sequence_features_in(df):
+        cols = [c for c in columns_for([stat]) if c in features]
         average = features[cols].mean(axis=1)
         features[cols] = features[cols].apply(lambda col: col.fillna(average))
     return features

@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 
 from baseline import BASELINES, REFERENCE
-from config import DATA_DIR, POSITIONS, TEST_SEASON, TRAIN_SEASONS, VAL_SEASON, feature_columns, target_column
+from config import DATA_DIR, POSITIONS, TEST_SEASON, TRAIN_SEASONS, VAL_SEASON, TOUCH_COLUMN_ENDINGS, target_column, feature_columns_in
 from metrics import regression_metrics
 from train import predict_points, train_transformer
 
@@ -29,8 +29,8 @@ def load_split(position, name, seasons):
 
 
 def is_regular(df, position):
-    """Players with enough recent carries and targets to be real lineup options"""
-    cols = [c for c in feature_columns if c.endswith(("_carries", "_targets"))]
+    """Players with enough recent touches to be real lineup options"""
+    cols = [c for c in feature_columns_in(df) if c.endswith(TOUCH_COLUMN_ENDINGS)]
     return (df[cols].sum(axis=1) / df["games_available"] >= POSITIONS[position]["regular_touches"]).to_numpy()
 
 

@@ -1,5 +1,8 @@
 """
-Expected touches (carries and targets) that add up across each backfield.
+Expected touches that add up across each team's players at a position.
+
+A touch is a carry or target, or for quarterbacks a dropback or carry. For
+quarterbacks this is mostly a guess at who starts.
 
 Judged one at a time, a team's backs can be promised more work than the team has to
 give. Here each back's own estimate is scaled so the backfield matches the touches
@@ -16,8 +19,8 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from baseline import with_gaps_filled
-from config import GAME_FEATURES, sequence_columns
-from features import listed_players, team_games
+from config import GAME_FEATURES, TOUCH_COLUMN_ENDINGS, sequence_columns_in
+from features import listed_players, team_games, touches_of
 
 TEAM_WINDOWS = [4, 8, 16]
 TEAM_INPUTS = [f"team_touches_last_{n}" for n in TEAM_WINDOWS] + [
@@ -47,7 +50,7 @@ def players_without_a_game(games, sources):
 
 def team_touch_history(games, schedule_teams):
     """Touches by each team's backs, with averages over its previous games"""
-    touches = games.assign(team_touches=games["carries"] + games["targets"])
+    touches = games.assign(team_touches=touches_of(games))
     touches = touches.groupby(["season", "week", "recent_team"])["team_touches"].sum()
     touches = touches.rename_axis(["season", "week", "team"]).reset_index()
     teams = schedule_teams[["season", "week", "team"]].merge(touches, how="left")
@@ -74,7 +77,7 @@ def add_workload(rows, games, sources):
     teams = team_touch_history(games, team_games(sources["schedule"]))
     rows = rows.merge(teams, on=keys, how="left").reset_index(drop=True)
 
-    actual = games.assign(touches=games["carries"] + games["targets"], target_week=games["week"])
+    actual = games.assign(touches=touches_of(games), target_week=games["week"])
     rows = rows.merge(
         actual[["player_id", "season", "target_week", "touches"]],
         on=["player_id", "season", "target_week"], how="left",
@@ -82,12 +85,12 @@ def add_workload(rows, games, sources):
     if len(rows) != size:
         raise ValueError("Adding workload changed the number of rows")
 
-    inputs = with_gaps_filled(rows, sequence_columns + GAME_FEATURES)
+    inputs = with_gaps_filled(rows, sequence_columns_in(rows) + GAME_FEATURES)
     availability = inputs.assign(questionable=rows["questionable"], games_available=rows["games_available"])
     played = rows["touches"].notna()
     team_rows = rows[played].drop_duplicates(keys).dropna(subset=TEAM_INPUTS)
 
-    recent = [c for c in sequence_columns if c.endswith(("_carries", "_targets"))]
+    recent = [c for c in sequence_columns_in(rows) if c.endswith(TOUCH_COLUMN_ENDINGS)]
     # Without an earlier season to learn from, fall back on simple averages
     expected = (rows[recent].sum(axis=1) / rows["games_available"]).astype(float)
     chance = pd.Series(1.0, index=rows.index)
