@@ -109,9 +109,9 @@ def test_points_allowed_uses_only_earlier_games():
 
 def test_unclear_starters_lists_teams_without_a_clear_quarterback():
     result = pd.DataFrame({
-        "rank": [1, 2, 3, 4, pd.NA],
         "player_name": ["A", "B", "C", "D", "E"],
         "team": ["NE", "NE", "BUF", "BUF", "BUF"],
-        "expected_touches": [15.0, 13.0, 38.0, 2.0, 30.0],  # E is ruled out, so he doesn't count
+        "start_chance": [0.55, 0.45, 0.85, 0.05, 0.10],
+        "injury_status": ["", "", "", "", "Out"],
     })
-    assert predict.unclear_starters(result) == ["NE: A 54%, B 46%"]
+    assert predict.unclear_starters(result) == ["NE: A 55%, B 45%"]

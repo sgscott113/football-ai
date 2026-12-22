@@ -50,3 +50,18 @@ def test_long_run_averages_use_only_earlier_games():
     assert rows.loc[("A", 4), "points_last_16"] == 2.0
     assert rows.loc[("A", 10), "points_last_16"] == 5.0
     assert rows.loc[("A", 10), "best_stretch"] == 5.5  # weeks 2-9
+
+
+def test_recent_shares_count_missed_team_games_as_zero():
+    from workload import recent_shares
+
+    games = pd.DataFrame({
+        "player_id": ["Q1", "Q1", "Q2", "Q2"], "season": 2021, "week": [1, 2, 2, 3],
+        "recent_team": "NE", "touches": [30.0, 20.0, 10.0, 40.0],
+    })
+    schedule_teams = pd.DataFrame({"season": 2021, "week": [1, 2, 3, 4], "team": "NE"})
+    rows = pd.DataFrame({"player_id": ["Q1", "Q2"], "season": 2021, "target_week": 4, "team": "NE"})
+    now, last, last_3 = recent_shares(rows, games, schedule_teams)
+    assert now.tolist() == [0.0, 0.0]          # week 4 hasn't been played
+    assert last.tolist() == [0.0, 1.0]         # Q1 missed week 3
+    assert last_3 == pytest.approx([(0 + 2 / 3 + 1) / 3, (1 + 1 / 3 + 0) / 3])

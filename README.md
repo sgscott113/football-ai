@@ -24,7 +24,7 @@ This downloads the latest data, retrains on every game before that week, and sav
 - Run it after Monday night's stats are published, and again after the final injury reports.
 - Predictions assume the player plays. Players listed as Out or Doubtful are put last, without a rank.
 - `expected_touches` is how many carries and targets we expect, after making each team's players at that position add up. For quarterbacks it counts dropbacks (pass attempts and sacks) and carries.
-- A quarterback's projection blends the chance that he starts. When no quarterback on a team is expected to get 60% of its dropbacks, the output lists that team as having an unclear starter. Check the news there: the starter will likely score more than projected and the backup less.
+- `start_chance` (quarterbacks only) is the chance he starts, based mostly on his share of the team's dropbacks in its last 1 and 3 games and any games missed. Each team's chances add up to 1, and the team's dropbacks are split by them. Quarterbacks under 10% are listed with ruled-out players, without a rank. Teams whose likeliest starter is under 80% are listed as unclear: check the news there.
 - `teammate_touches_out` is the work (carries and targets a game) left behind by teammates who are out. `teammate_touches_back` is work belonging to available teammates who missed some of the team's last 8 games.
 - It stops with an error if stats or snap counts for a finished game aren't published yet.
 - Week 1 can't be predicted until nflverse publishes that season's files.

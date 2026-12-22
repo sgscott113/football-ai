@@ -149,7 +149,7 @@ def build_rows(games, sources, position, upcoming=None):
     if upcoming is not None:
         extra = pd.concat([upcoming, extra]).drop_duplicates(['player_id', 'season', 'week'])
     rows = add_context(create_sequences(games, extra, position), games, sources)
-    return add_workload(rows, games, sources)
+    return add_workload(rows, games, sources, position)
 
 def create_train_val_test_split(sequences_df):
     """
